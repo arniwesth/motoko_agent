@@ -1204,7 +1204,7 @@ func axis_canary() -> bool ! {IO} {
 -- ---------------------------------------------------------------------------
 
 export func wire_witness() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
-  let rich = generate("rich", 632, 632, generator_version(), bounds());
+  let rich = generate("rich", 2305, 2305, generator_version(), bounds());
   let a = generate("pairA", 9, 9, generator_version(), bounds());
   let b = generate("pairB", 12, 12, generator_version(), bounds());
   let _ = emit_rows([rich, a, b]);
@@ -1269,12 +1269,30 @@ export func main() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Str
   -- and has 12's interaction count with different contents. `repeat` and
   -- `versioned` follow `pairA`.
   --
+  -- RE-PINNED FOR THE STREAM-RETRY BACKOFF, and this time the DRIVER moved it:
+  -- `rich` only, 632 -> 2305. A retried stream error now waits through
+  -- `Ports.clock_sleep` before the retry (`recovery.stream_retry_delay_ms`).
+  -- That is one more recorded clock interaction and a world clock that has
+  -- moved, and the generator's provider salt carries `clock_ms`, so a run that
+  -- retries draws differently from its first retry on. 632 retries once: it no
+  -- longer reaches an end-of-input approval, and its approval reads and served
+  -- approvals collide at 6. `pairA`, `pairB`, `repeat` and `versioned` do not
+  -- retry and did not move.
+  --
+  -- The same three predicates, graded the same way, over a re-sweep of
+  -- 1..4000: nine seeds satisfy all three (109, 349, 1555, 2160, 2305, 2403,
+  -- 2514, 2781, 3200). 349, the 034 W1.6 runner-up, is one of the six that do
+  -- not retry and is as it was. 2305 (35 interactions) is taken because it is
+  -- the only one of the nine that carries BOTH an applied fault and a retried
+  -- stream error, so the surviving fixture's replay still crosses
+  -- `applied_faults` and now crosses the wait as well.
+  --
   -- `versioned` is D8's version axis and it needs a version the suite does NOT
   -- run. Until W1.6 it was the literal "2", which the bump made the running
   -- version — a same-version repeat that would have dropped the run-level
   -- version witness silently. It is now bound once and asserted unequal below,
   -- so the next bump goes red here instead of repeating this.
-  let rich = generate("rich", 632, 632, generator_version(), bounds());
+  let rich = generate("rich", 2305, 2305, generator_version(), bounds());
   let pair_a = generate("pairA", 9, 9, generator_version(), bounds());
   let pair_b = generate("pairB", 12, 12, generator_version(), bounds());
   let repeat = generate("repeat", 9, 9, generator_version(), bounds());
@@ -1290,7 +1308,7 @@ export func main() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Str
   -- The mutant: three DIFFERENT requested seeds, all built with a constant.
   let m1 = generate("mutantA", 9, 0, generator_version(), bounds());
   let m2 = generate("mutantB", 12, 0, generator_version(), bounds());
-  let m3 = generate("mutantC", 632, 0, generator_version(), bounds());
+  let m3 = generate("mutantC", 2305, 0, generator_version(), bounds());
   let mutant = [m1, m2, m3];
 
   let _ = println("");
