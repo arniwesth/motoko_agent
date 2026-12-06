@@ -41,8 +41,8 @@ GO_MIN_MINOR=22
 BUN_MIN_MAJOR=1
 NODE_MIN_MAJOR=18
 OMNIGRAPH_MIN_VERSION="0.3.0"
-AILANG_REF="v0.64.0"
-AILANG_MIN_VERSION="0.64.0"
+AILANG_REF="v1.0.0-rc.4"
+AILANG_MIN_VERSION="1.0.0-rc.4"
 DUCKDB_VERSION="1.1.3"
 # Ubuntu noble's universe carries gh 2.45.0 and will for the life of the release.
 # The PR ops pipeline (.agent/projects/016_github_ops/) needs newer: `gh api
@@ -230,6 +230,23 @@ need_root() {
 version_ge() {
   # Returns 0 (true) if $1 >= $2 (dot-separated version strings)
   printf '%s\n%s\n' "$2" "$1" | sort -V -C
+}
+
+semver_ge() {
+  # Returns 0 (true) if $1 >= $2 by SemVer precedence. X.Y.Z compares as
+  # version_ge does; at an equal X.Y.Z a release outranks its prereleases
+  # (1.0.0 > 1.0.0-rc.4), which `sort -V` gets backwards. Two prereleases compare
+  # with `sort -V` (rc.4 < rc.10), enough for the rc.N tags AILANG cuts.
+  local a="$1" b="$2" a_pre="" b_pre=""
+  [[ "$a" == *-* ]] && a_pre="${a#*-}"
+  [[ "$b" == *-* ]] && b_pre="${b#*-}"
+  if [[ "${a%%-*}" != "${b%%-*}" ]]; then
+    version_ge "${a%%-*}" "${b%%-*}"
+    return
+  fi
+  [[ -z "$a_pre" ]] && return 0
+  [[ -z "$b_pre" ]] && return 1
+  version_ge "$a_pre" "$b_pre"
 }
 
 go_version_ok() {
@@ -628,8 +645,10 @@ install_bun_deps() {
 ailang_version_ok() {
   if ! command -v ailang &>/dev/null; then return 1; fi
   local ver
-  ver="$(ailang --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-  [[ -n "$ver" ]] && version_ge "$ver" "$AILANG_MIN_VERSION"
+  # The prerelease suffix counts: v1.0.0-rc.3 is older than AILANG_MIN_VERSION
+  # 1.0.0-rc.4, and reading it as 1.0.0 would call it new enough.
+  ver="$(ailang --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n1 || true)"
+  [[ -n "$ver" ]] && semver_ge "$ver" "$AILANG_MIN_VERSION"
 }
 
 install_ailang() {
@@ -641,7 +660,7 @@ install_ailang() {
 
   local cur_ver=""
   if command -v ailang &>/dev/null; then
-    cur_ver="$(ailang --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || echo "unknown")"
+    cur_ver="$(ailang --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n1 || echo "unknown")"
     log_warn "ailang ${cur_ver} found but < ${AILANG_MIN_VERSION} required — upgrading..."
   fi
 

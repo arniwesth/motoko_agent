@@ -15,8 +15,10 @@ runs:
       id: pin
       shell: bash
       run: |
-        # Parse floor from: ailang = ">=X.Y.Z"
-        version=$(grep -E '^ailang\s*=' ailang.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+        # Parse floor from: ailang = ">=X.Y.Z" or ">=X.Y.Z-rc.N". The prerelease
+        # suffix is part of the tag to build: without it ">=1.0.0-rc.4" would
+        # clone v1.0.0, a different release or none at all.
+        version=$(grep -E '^ailang\s*=' ailang.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n1)
         if [[ -z "$version" ]]; then
           echo "::error::Could not parse ailang floor from ailang.toml" >&2
           exit 1
