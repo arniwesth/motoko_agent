@@ -142,6 +142,23 @@
 # is frame-free, so this gate no longer demonstrates that it fires on it; a
 # non-tail traversal is the shape it still sees. Recorded for its owner.
 #
+# RE-PINNED FOR THE STREAM-RETRY BACKOFF (2026-12-06): TWO SEEDS AND THEIR
+# RECORD COUNTS, 6/22 to 155/215 and 122/216 to 118/218. No ceiling moved. A
+# retried stream error now waits through `Ports.clock_sleep` for
+# `recovery.stream_retry_delay_ms`, which moves the world clock, and the
+# generator salts every provider draw with `clock_ms`. A trajectory with a
+# retry in it therefore diverges after its first retry. Of seeds 1-60 the
+# eleven whose runs retry changed, and the other forty-nine are record for
+# record what they were. Seeds 6 and 22 both retry: seed 6 became 179 records,
+# which sits beside seed 10's 190 and leaves the table without a short row, and
+# seed 22 became 59 records and ends in a provider error after two steps, too
+# short to keep the pin's meaning. 155 and 215 are, of seeds 1-240, the nearest
+# to the old rows in records that also retry once and finish `stop`, so the
+# retry arm is still on two of the three paths. Bisected on AILANG v1.0.0-rc.4
+# (a3572ea): floors 33/42/53 for 6/10/22 on the parent d61630f1, and 33/42/52
+# for 155/10/215 here. Seed 10 does not retry and is unchanged in records and
+# in floor, so the wait adds no per-step frame.
+#
 # IT FAILS CLOSED. A new traversal can only RAISE depth, so the failure mode of
 # the thing being guarded is the direction the gate is sensitive in.
 #
@@ -202,7 +219,7 @@ fi
 echo "depth canary — tier 1: the real driver, out of process"
 
 # seed:ceiling:expected_records  — see the pin table in the header
-for row in "6:76:122" "10:110:190" "22:126:216"; do
+for row in "155:76:118" "10:110:190" "215:126:218"; do
   seed="${row%%:*}"; rest="${row#*:}"; ceiling="${rest%%:*}"; want_records="${rest##*:}"
 
   set +e

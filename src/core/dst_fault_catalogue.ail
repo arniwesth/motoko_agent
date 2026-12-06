@@ -67,7 +67,18 @@ import std/string (contains)
 -- "may have occurred" in place is the silent reinterpretation D8 forbids — and
 -- both new rows are `AlwaysApplicable`, so `conditional_class_ids()` and every
 -- profile's `waived_fault_classes` are again unaffected. Eleven rows → thirteen.
-export pure func fault_catalogue_version() -> string { "fault-catalogue/3" }
+--
+-- BUMPED TO /4 AT THE STREAM-RETRY BACKOFF (2026-12-06), a content change to
+-- one row, as /2 was. `provider_error_retryable`'s `logical_transition` said
+-- the world advances to `exchange.next_state`; the retry arm now also waits
+-- through `Ports.clock_sleep` before it retries, so the world's clock is
+-- further on by `recovery.stream_retry_delay_ms` and the row says so. It also
+-- says where the retries stop: `agent.max_retries` in a row, after which the
+-- class is delivered to the terminal arm. No class
+-- id was added or removed, no field changed shape and `applicability` is
+-- unchanged, so `conditional_class_ids()` and every profile's
+-- `waived_fault_classes` are unaffected.
+export pure func fault_catalogue_version() -> string { "fault-catalogue/4" }
 
 -- ============================================================================
 -- The shared literals. These are the artifact's wire surface.
@@ -355,7 +366,7 @@ export pure func fault_catalogue() -> [FaultClass] {
       applicability: AlwaysApplicable,
       delivery_constructor: "AIError",
       recovery_branch: Branch("session.c2_loop/stream_error_retry"),
-      logical_transition: "No assistant message is appended and totals are unchanged; step_idx advances by one and the world advances to exchange.next_state, so the retry consumes step budget. Availability for subsequent calls is unchanged — the retry re-sends the same payload.",
+      logical_transition: "No assistant message is appended and totals are unchanged; step_idx advances by one and the world advances to exchange.next_state and then through one clock_sleep of recovery.stream_retry_delay_ms (the profile's agent.retry_base_ms, doubling with each consecutive failure, capped at agent.retry_cap_ms; a model answer starts it over), so the retry consumes step budget and world time. Availability for subsequent calls is unchanged — the retry re-sends the same payload. After agent.max_retries retries in a row the next failure is not retried: it takes the terminal arm, as a non-retryable error does, and the run summary's error names the limit.",
       visibility: Wire
     },
     {

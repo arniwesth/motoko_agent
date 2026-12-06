@@ -1305,7 +1305,7 @@ seeded_generator:
 		exit 1; \
 	fi; \
 	if [ "$$d_rich" = "$$d_a" ]; then \
-		echo "FAIL: the rich fixture (seed 632) and pairA (seed 9) produced the same outcome digest — the rows are not distinct runs"; \
+		echo "FAIL: the rich fixture (seed 2305) and pairA (seed 9) produced the same outcome digest — the rows are not distinct runs"; \
 		exit 1; \
 	fi; \
 	echo "  ✓ different seeds produce different programs at EQUAL interaction count (n=$$n_a, digests $$d_a vs $$d_b)"; \

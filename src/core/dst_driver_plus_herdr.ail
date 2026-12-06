@@ -106,6 +106,17 @@ import src/core/dst_event_vocabulary as Vocab (event_vocabulary_version)
 
 export pure func herdr_profile_id() -> string { "driver_plus_herdr" }
 
+-- v9 (2026-12-06, the stream-retry backoff). RE-ISSUED under D4 because the
+-- attribution table's content hash moved, and this time by a TABLE CORRECTION:
+-- two sites were ADDED, `session.ail:3523` (routed: `c2_loop`'s retry arm
+-- waits through `Ports.clock_sleep`) and `stub_step.ail:204` (unrouted: the
+-- live adapter's `sleep`, declared beside `:203`). The same version stands for
+-- the fault catalogue's move to `fault-catalogue/4`
+-- (`provider_error_retryable`'s `logical_transition` names the wait). Nothing
+-- installed, covered, excluded or omitted changes; the routed claim follows
+-- the table, and the acceptance script's `extension_profile` literal and its
+-- PASS line follow the version.
+--
 -- v8 (2026-10-18, 034 PLAN-001 W1.4). RE-ISSUED under D4 because the
 -- attribution table's content hash moved: the three tool_phase.ail anchors moved +15 (388/389/484 -> 403/404/499)
 -- because W1.4 gives the harness's own fault messages the `fault` object
@@ -171,7 +182,7 @@ export pure func herdr_profile_id() -> string { "driver_plus_herdr" }
 -- Neither changes what is installed, covered, excluded or routed.
 --
 -- v1. First issue; there is no predecessor to re-issue from.
-export pure func herdr_profile_version() -> string { "8" }
+export pure func herdr_profile_version() -> string { "9" }
 
 -- The revision the measurements below were taken at.
 export pure func measured_at() -> string { "8470c3f" }
@@ -214,7 +225,13 @@ export pure func herdr_attribution_ref() -> AttributionRef {
     -- above them; the five session anchors did not move. NOT A TABLE
     -- CORRECTION: the three anchored expressions are byte-identical against
     -- `git show dd493a1a:` at their old offsets.
-    content_hash: "sha256:8c5302b39f91bb0b3da332e430694637bc26fd217d3450a66d288276c3e0d154" }
+    -- THE STREAM-RETRY BACKOFF (2026-12-06): re-recorded with the other three profiles', from
+    -- sha256:8c5302b39f91bb0b3da332e430694637bc26fd217d3450a66d288276c3e0d154.
+    -- A TABLE CORRECTION, the first since WI-C5: two rows ADDED,
+    -- `session.ail:3523` (routed: the retry wait, through `Ports.clock_sleep`)
+    -- and `stub_step.ail:204` (unrouted: the live adapter's `sleep`). See
+    -- `driver_only_attribution_ref`.
+    content_hash: "sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89" }
 }
 
 export pure func installed_extension_ids() -> [string] { ["herdr"] }
@@ -478,7 +495,12 @@ export pure func driver_plus_herdr() -> ProfileDefinition {
     unrouted_reachable_sites: [
       { site_key: "src/core/test/stub_step.ail:203",
         instrument: "make world_state — the Clock poison pair shows the deterministic entry point completes with Clock withheld, so it does not reach this site; the same pair shows the LIVE world dies, so this is where the real clock is read. For THIS profile there is a second, sharper instrument: the graded session's discovery witness balances the world's own clock delta against the sum of the recorded advances, and herdr's two `clock_now` readings are among them — a run that had reached the live adapter could not balance",
-        why_unroutable: "live_ports' clock adapter — the one place the driver's call graph reads a real wall clock, by design. It is IN this profile's reachable set even though a deterministic run binds the scripted adapter instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped (A10 decision 1)." }
+        why_unroutable: "live_ports' clock adapter — the one place the driver's call graph reads a real wall clock, by design. It is IN this profile's reachable set even though a deterministic run binds the scripted adapter instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped (A10 decision 1)." },
+      -- ADDED AT THE STREAM-RETRY BACKOFF (2026-12-06): the live adapter's
+      -- `sleep`, the second ambient core site, declared on the terms of the first.
+      { site_key: "src/core/test/stub_step.ail:204",
+        instrument: "make world_state — the probe's retry-wait rows take their waits through the deterministic world, and the Clock poison pair shows that entry point completes with Clock withheld, so a wait there does not reach this site",
+        why_unroutable: "live_ports' sleep adapter — the one place the driver's call graph really waits (the pause before a retried model stream, recovery.stream_retry_delay_ms), by design. Like :203 it is IN this profile's reachable set although a deterministic run binds virtual_sleep or recording_sleep instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped (A10 decision 1)." }
     ],
     scan_roots: ["src/core", "packages/motoko-ext-herdr"]
   }

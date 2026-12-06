@@ -14,6 +14,7 @@ import src/core/context_limit (ContextLimit, Bounded, Unknown, Catalogue, Profil
 import src/core/phase_vocab (
   StepState,
   StepPolicy,
+  default_stream_retry,
   StepDecision,
   CheckpointPlan,
   RunTools,
@@ -162,6 +163,7 @@ func mk_policy(context_limit: ContextLimit) -> StepPolicy {
     max_cost_millicents: 0,
     cost_metered: true,
     retry_stream_errors: true,
+    stream_retry: default_stream_retry(),
     require_system_prompt: true,
     model: "phase-c-model",
     provider_base_url: "",
@@ -271,7 +273,7 @@ pure func test_decide_cost_cap() -> bool
   {
     match mk_state("", "", [], 0, 10, 0) {
       Ok(s) => {
-        let pol = { step_budget: 8, max_cost_millicents: 10, cost_metered: true, retry_stream_errors: true, require_system_prompt: true, model: "phase-c-model", provider_base_url: "", checkpoint_enabled: false, checkpoint_pct: 90, compaction: mk_policy(fixture_unmeasured()).compaction };
+        let pol = { step_budget: 8, max_cost_millicents: 10, cost_metered: true, retry_stream_errors: true, stream_retry: default_stream_retry(), require_system_prompt: true, model: "phase-c-model", provider_base_url: "", checkpoint_enabled: false, checkpoint_pct: 90, compaction: mk_policy(fixture_unmeasured()).compaction };
         fail_message(decide(s, pol)) == "cost cap reached: 10 of 10 millicents used"
       },
       Err(_) => false
@@ -283,7 +285,7 @@ pure func test_decide_cost_cap_unmetered_does_not_exhaust() -> bool
   {
     match mk_state("", "", [], 0, 10, 0) {
       Ok(s) => {
-        let pol = { step_budget: 8, max_cost_millicents: 10, cost_metered: false, retry_stream_errors: true, require_system_prompt: true, model: "phase-c-model", provider_base_url: "", checkpoint_enabled: false, checkpoint_pct: 90, compaction: mk_policy(fixture_unmeasured()).compaction };
+        let pol = { step_budget: 8, max_cost_millicents: 10, cost_metered: false, retry_stream_errors: true, stream_retry: default_stream_retry(), require_system_prompt: true, model: "phase-c-model", provider_base_url: "", checkpoint_enabled: false, checkpoint_pct: 90, compaction: mk_policy(fixture_unmeasured()).compaction };
         not is_fail(decide(s, pol), "BudgetExceeded")
       },
       Err(_) => false
@@ -405,6 +407,7 @@ pure func test_enabled_policy_checkpoints_under_pressure() -> bool
           max_cost_millicents: base.max_cost_millicents,
           cost_metered: base.cost_metered,
           retry_stream_errors: base.retry_stream_errors,
+          stream_retry: base.stream_retry,
           require_system_prompt: base.require_system_prompt,
           model: base.model,
           provider_base_url: base.provider_base_url,

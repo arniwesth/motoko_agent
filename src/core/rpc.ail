@@ -440,7 +440,7 @@ export func run_with_config(cfg: RuntimeConfig, inv: InvocationConfig) -> () ! {
       ]))
     ]))
   ])));
-  run_v2_with_conversation(ext_runtime, run_task, env_url, budget, run_model, init, settings.workdir, budget.total, settings.ohmy_pi, settings.max_cost_millicents, settings.cost_rates, LiveAI, cfg.profile, resume_count_env())
+  run_v2_with_conversation(ext_runtime, run_task, env_url, budget, run_model, init, settings.workdir, budget.total, settings.ohmy_pi, settings.max_cost_millicents, settings.cost_rates, LiveAI, cfg.profile, resume_count_env(), { max_retries: settings.max_retries, retry_base_ms: settings.retry_base_ms, retry_cap_ms: settings.retry_cap_ms })
   }
   }
 }
@@ -591,7 +591,7 @@ func resume_from_journal(cfg: RuntimeConfig, inv: InvocationConfig, ext_runtime:
           match plan_resume(s, invocation) {
             Err(r) => refuse_resume(path, r),
             Ok(plan) =>
-              run_v2_resume_with_conversation(ext_runtime, env_url, budget, plan, cwd, budget.total, settings.ohmy_pi, settings.max_cost_millicents, settings.cost_rates, LiveAI, cfg.profile, resume_count)
+              run_v2_resume_with_conversation(ext_runtime, env_url, budget, plan, cwd, budget.total, settings.ohmy_pi, settings.max_cost_millicents, settings.cost_rates, LiveAI, cfg.profile, resume_count, { max_retries: settings.max_retries, retry_base_ms: settings.retry_base_ms, retry_cap_ms: settings.retry_cap_ms })
           }
         }
       }

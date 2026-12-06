@@ -14,7 +14,7 @@ module src/core/test/stub_step
 
 import std/ai (step, stepWithCache, stepWithStream, stepWithStreamRecorded, StepResult, ToolCall, Message, AIError, CacheBreakpoint, StreamChunk, ContentDelta, ToolSchema)
 import std/trace as Trace
-import std/clock (now)
+import std/clock (now, sleep)
 import std/io (readLine, println)
 import std/env (getEnvOr)
 import src/core/phase_vocab (ApprovalRequest, wait_descriptors_json)
@@ -29,7 +29,7 @@ import src/core/ports (
   Ports, ProviderExchange, WorldState, ClockReading, ApprovalInput, EnvRead,
   ScriptedStep, empty_world_state, ports_shape_probe, virtual_clock, ToolOffer, AgentTools, NoTools, tool_offer_projection, -- #263, on this line for the same S18 reason as the line below
   ambient_env, ambient_file, ambient_file_write, ambient_file_remove, ambient_path_stat, ambient_dir_list, ambient_dir_make, -- WI-D18's directory trio, widened onto THIS line rather than a new one: stub_step.ail:203 is an A5 attribution anchor (S18)
-  record_interaction, recording_clock, recording_approval, recording_env, recording_tool, recording_ext_effect, recording_file_write, recording_file_remove, recording_dir_make, encode_provider_outcome, encode_exhausted_provider_outcome, generated_provider_entry, generating_tool, generating_approval, scripted_step_ai_error, scripted_step_faults, provider_outcome_record
+  record_interaction, recording_clock, recording_sleep, recording_approval, recording_env, recording_tool, recording_ext_effect, recording_file_write, recording_file_remove, recording_dir_make, encode_provider_outcome, encode_exhausted_provider_outcome, generated_provider_entry, generating_tool, generating_approval, scripted_step_ai_error, scripted_step_faults, provider_outcome_record
 )
 import src/core/dst_interaction (
   Interaction, StreamChunkRecord, TimedOutcome,
@@ -201,7 +201,7 @@ export func live_ports(rt: ExtRuntime) -> Ports ! {AI, Clock, Env, FS, IO} {
   let clock_now: (WorldState) -> ClockReading ! {Clock} =
     func(state: WorldState) -> ClockReading ! {Clock} {
       { now_ms: now(), next_state: state }
-    };
+    }; let clock_sleep: (WorldState, int) -> ClockReading ! {Clock} = func(state: WorldState, ms: int) -> ClockReading ! {Clock} { let _ = if ms > 0 then sleep(ms) else (); clock_now(state) }; -- the live wait: the ONE real sleep in the driver's call graph (the pause before a retried model stream). It reads the time through the closure above, so the ambient read on the line above is still the only one. On this line so that nothing below it moves (S18)
   -- The live approval channel: the operator's stdin. `eof` is `raw == ""`,
   -- which is exactly the inference the driver used to make inline, so this is
   -- behaviour-preserving. The world is returned unchanged — D1's identity
@@ -242,7 +242,7 @@ export func live_ports(rt: ExtRuntime) -> Ports ! {AI, Clock, Env, FS, IO} {
   -- exercises could drift — which would make the pair's live half evidence about
   -- something the driver does not do.
   { ports_shape_probe(model_step) |
-    clock_now: clock_now,
+    clock_now: clock_now, clock_sleep: clock_sleep,
     approval_read: approval_read,
     wake_read: wake_read,
     env_get: ambient_env,
@@ -652,7 +652,7 @@ pure func provider_calls_in(log: [Interaction], acc: int) -> int {
 -- world class, so it is not taken here.
 export func recording_ports(rt: ExtRuntime) -> Ports ! {Clock, Env, FS, IO, Process, Trace} {
   { ports_shape_probe(recording_model_step(rt)) |
-    clock_now: recording_clock,
+    clock_now: recording_clock, clock_sleep: recording_sleep,
     approval_read: recording_approval,
     -- PLAN-002 W4 Part 4.
     wake_read: recording_wake,
@@ -748,7 +748,7 @@ func generating_model_step(rt: ExtRuntime) -> ((WorldState, string, [Message], T
 --          disagree, which is exactly the clock row's objection.
 export func generating_ports(rt: ExtRuntime) -> Ports ! {AI, Clock, Env, FS, IO, Process, Trace} {
   { ports_shape_probe(generating_model_step(rt)) |
-    clock_now: recording_clock,
+    clock_now: recording_clock, clock_sleep: recording_sleep,
     approval_read: generating_approval,
     -- PLAN-002 W4 Part 4, and the RECORDING adapter on `dir_make`'s reasoning
     -- below: the wake queue is a fixture's input, not a generator choice.

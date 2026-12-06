@@ -151,10 +151,14 @@ pure func clean() -> ProfileDefinition {
     omitted_extensions: [{ extension_id: "compaction_ai", reason: "calls the classifier-2 field ai_step" }],
     -- ONE entry since WI-C5 routed `session.ail:878`; the fixture tracks the
     -- measured unrouted set rather than carrying a site the table no longer has.
+    -- TWO since the stream-retry backoff declared the live adapter's `sleep`.
     unrouted_reachable_sites: [
       { site_key: "src/core/test/stub_step.ail:203",
         instrument: "make world_state (Clock poison pair)",
-        why_unroutable: "live_ports' clock adapter; a deterministic run uses the scripted adapter" }
+        why_unroutable: "live_ports' clock adapter; a deterministic run uses the scripted adapter" },
+      { site_key: "src/core/test/stub_step.ail:204",
+        instrument: "make world_state (the retry-wait rows, under the Clock poison pair)",
+        why_unroutable: "live_ports' sleep adapter; a deterministic run moves the world's clock instead" }
     ],
     scan_roots: ["src", "packages"]
   }
@@ -205,7 +209,7 @@ pure func clean_manifest() -> ExecutionManifest {
     coverage_rules_version: "coverage-rules/1",
     attribution_rules_version: "attribution-rules/1",
     -- 034 W1.5: /2 -> /3, the visibility field and the two world-only rows.
-    fault_catalogue_version: "fault-catalogue/3"
+    fault_catalogue_version: "fault-catalogue/4"
   }
 }
 

@@ -15,6 +15,11 @@ Helped leaf kinds and their RequestClass (frozen here, consumed by P2 Part 1):
   EnvRead    <- env_get        (WorldState, string, string) -> EnvRead
   FileRead   <- file_read      (WorldState, string) -> FileRead
   ClockRead  <- clock_now      (WorldState) -> ClockReading
+               clock_sleep    (WorldState, int) -> ClockReading
+                              (maps to ClockRead: the wait before a retried
+                              model stream is a request of the clock, so it
+                              takes the clock's class and is not a variant of
+                              its own; one driver site, c2_loop's retry arm)
   ToolExec   <- tool_exec      (WorldState, ToolInvocation) -> ToolExecution
                approval_read  (WorldState, ApprovalRequest) -> ApprovalInput
                               (maps to ToolExec: the approval gate classes the
@@ -29,7 +34,7 @@ Helped leaf kinds and their RequestClass (frozen here, consumed by P2 Part 1):
                               control_wake_read_witnessed pins its verdicts)
 
 Structural facts, re-measured (not assumed):
-  - `Ports` record: model_step, approval_read, clock_now, env_get, file_read,
+  - `Ports` record: model_step, approval_read, clock_now, clock_sleep, env_get, file_read,
     file_write, file_remove, path_stat, dir_list, dir_make, tool_exec,
     ext_effect_exec (src/core/ports.ail:783-939).
   - ext_effect_exec is bridge-exempt (extension-initiated dispatch), never a
@@ -106,6 +111,8 @@ HELPED = {
     "ports.model_step": "ModelStep",
     "st.provider.approval_read": "ToolExec",
     "st.provider.env_get": "EnvRead",
+    # The retry backoff: the one `clock_sleep` site, in c2_loop's retry arm.
+    "st.provider.clock_sleep": "ClockRead",
     "r.env_get": "EnvRead",
     "r.file_read": "FileRead",
     "ports.file_read": "FileRead",
@@ -193,7 +200,7 @@ SCAN_FILES = [
 
 CALL_RE = re.compile(
     r"(?P<recv>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"
-    r"\.(?P<method>env_get|file_read|clock_now|tool_exec|model_step|approval_read|wake_read)"
+    r"\.(?P<method>env_get|file_read|clock_now|clock_sleep|tool_exec|model_step|approval_read|wake_read)"
     r"\s*\("
 )
 
@@ -652,6 +659,14 @@ TREE_MUTANTS = [
      "let observed = witness(session_id, trace_entered, reply.next_state);",
      "let observed = { trace: trace_entered, world: reply.next_state };",
      ("leaf", "ports.wake_read@consume_parked_wake", {"advanced-unwitnessed", "witnessed-after-construction"})),
+    # The retry backoff's wait: the retry arm's witness removed. `clock_sleep`
+    # is advanced at the call site like `clock_now`, so the advanced successor
+    # then reaches the next loop state's `world_state` with nothing draining it.
+    ("retry wait not witnessed",
+     "src/core/session.ail",
+     "let backed = witness(session_id, trace_with_retry, advance(waited.next_state, ClockRead));",
+     "let backed = { trace: trace_with_retry, world: advance(waited.next_state, ClockRead) };",
+     ("leaf", "st.provider.clock_sleep", {"advanced-unwitnessed", "witnessed-after-construction"})),
     ("exit-publish read never witnessed",
      "src/core/session.ail",
      "let seen = witness(session_id, trace, named_world);",

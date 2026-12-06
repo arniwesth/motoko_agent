@@ -426,11 +426,40 @@ export type LoopTotals = {
   cost_warned_pct: int
 }
 
+-- What the loop does about a model stream that failed with a retryable error:
+-- how many times in a row it retries before it gives up, and the first and
+-- the longest wait before a retry. The fields are the profile's
+-- `agent.max_retries`, `agent.retry_base_ms` and `agent.retry_cap_ms`, under
+-- the names the config gives them. `session.c2_loop`'s retry arm is the one
+-- reader; `recovery.stream_retry_delay_ms` turns the last two into a wait.
+--
+-- `max_retries` counts retries IN A ROW: a model answer starts the count over.
+-- Zero or less means a failed stream is never retried.
+export type StreamRetry = {
+  max_retries: int,
+  retry_base_ms: int,
+  retry_cap_ms: int
+}
+
+-- The policy of a run nothing configured: the values `config.load_agent` gives
+-- the three keys when a profile leaves them out. The live launcher passes the
+-- profile's (`rpc.run_with_config`); every other entry point runs on these.
+--
+-- The contract does not restate the three numbers. It fences what a default
+-- must not become: one that never retries, one that retries at once, or one
+-- whose cap is below its own first wait. Any other change still verifies.
+export pure func default_stream_retry() -> StreamRetry
+  ensures { result.max_retries >= 1 && result.retry_base_ms >= 1 && result.retry_cap_ms >= result.retry_base_ms }
+  {
+  { max_retries: 3, retry_base_ms: 1000, retry_cap_ms: 30000 }
+}
+
 export type StepPolicy = {
   step_budget: int,
   max_cost_millicents: int,
   cost_metered: bool,
   retry_stream_errors: bool,
+  stream_retry: StreamRetry,
   require_system_prompt: bool,
   model: string,
   provider_base_url: string,

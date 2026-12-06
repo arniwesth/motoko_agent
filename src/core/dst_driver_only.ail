@@ -557,7 +557,18 @@ export pure func driver_only_id() -> string { "driver_only" }
 -- and W1.6 do not bump again.
 -- Installed, covered, waived, classified and omitted: all as v37 had them. The
 -- account is at `driver_only_attribution_ref`.
-export pure func driver_only_version() -> string { "38" }
+--
+-- v38 → v39 AT THE STREAM-RETRY BACKOFF (2026-12-06), AN ATTRIBUTION RE-ISSUE
+-- AND, UNLIKE THE FOUR BEFORE IT, A TABLE CORRECTION. Two sites were ADDED:
+-- `session.ail:3523`, where `c2_loop`'s retry arm waits through
+-- `Ports.clock_sleep` before it retries a failed model stream (routed, the
+-- seventh), and `stub_step.ail:204`, the live adapter's real `sleep`
+-- (unrouted, declared in `unrouted_reachable_sites` beside `:203`). The same
+-- version stands for the fault catalogue's move to `fault-catalogue/4`:
+-- `provider_error_retryable`'s `logical_transition` now names the wait.
+-- Installed, covered, waived, classified and omitted: all as v38 had them. The
+-- account is at `driver_only_attribution_ref`.
+export pure func driver_only_version() -> string { "39" }
 
 -- The attribution table this profile was issued against. Literals by design —
 -- see the header. Re-issuing the profile after a table correction means bumping
@@ -934,7 +945,15 @@ export pure func driver_only_attribution_ref() -> AttributionRef {
     -- above them; the five session anchors did not move. NOT A TABLE
     -- CORRECTION: the three anchored expressions are byte-identical against
     -- `git show dd493a1a:` at their old offsets.
-    content_hash: "sha256:8c5302b39f91bb0b3da332e430694637bc26fd217d3450a66d288276c3e0d154" }
+    -- THE STREAM-RETRY BACKOFF (2026-12-06): re-recorded with all three successors', from
+    -- sha256:8c5302b39f91bb0b3da332e430694637bc26fd217d3450a66d288276c3e0d154.
+    -- A TABLE CORRECTION, the first since WI-C5: two rows ADDED,
+    -- `session.ail:3523` (routed: the retry wait, through `Ports.clock_sleep`)
+    -- and `stub_step.ail:204` (unrouted: the live adapter's `sleep`). The eight
+    -- existing anchors did not move: the session.ail and stub_step.ail edits
+    -- are line-neutral, and the anchored expressions are byte-identical against
+    -- `git show d61630f1:` at the same offsets.
+    content_hash: "sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89" }
 }
 
 -- ---------------------------------------------------------------------------
@@ -1170,7 +1189,12 @@ export pure func driver_only() -> ProfileDefinition {
     unrouted_reachable_sites: [
       { site_key: "src/core/test/stub_step.ail:203",
         instrument: "make world_state — the Clock poison pair shows the deterministic entry point completes with Clock withheld, so it does not reach this site; the same pair shows the LIVE world dies, so this is where the real clock is read",
-        why_unroutable: "live_ports' clock adapter — the one place the driver's call graph reads a real wall clock, by design, and therefore the one place {Clock} is genuinely load-bearing. It is IN this profile's reachable set even though a deterministic run binds the scripted adapter instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped, and carving it out on execution-scope grounds would put a fail-open exception into an installation-scoped rule (A10 decision 1)." }
+        why_unroutable: "live_ports' clock adapter — the one place the driver's call graph reads a real wall clock, by design, and therefore the one place {Clock} is genuinely load-bearing. It is IN this profile's reachable set even though a deterministic run binds the scripted adapter instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped, and carving it out on execution-scope grounds would put a fail-open exception into an installation-scoped rule (A10 decision 1)." },
+      -- ADDED AT THE STREAM-RETRY BACKOFF (2026-12-06): the live adapter's
+      -- `sleep`, the second ambient core site, declared on the terms of the first.
+      { site_key: "src/core/test/stub_step.ail:204",
+        instrument: "make world_state — the probe's retry-wait rows take their waits through the deterministic world, and the Clock poison pair shows that entry point completes with Clock withheld, so a wait there does not reach this site",
+        why_unroutable: "live_ports' sleep adapter — the one place the driver's call graph really waits (the pause before a retried model stream, recovery.stream_retry_delay_ms), by design. Like :203 it is IN this profile's reachable set although a deterministic run binds virtual_sleep or recording_sleep instead: D4's profile-reachable is INSTALLATION-scoped, not execution-scoped (A10 decision 1)." }
     ],
 
     -- D5 obligation 2's roots, and the set an installed package's AILANG source

@@ -1806,6 +1806,7 @@ pure func test_stale_declaration_is_rejected() -> bool
     let d: ProfileDefinition = { fixture_base() |
       unrouted_reachable_sites: [
         { site_key: "src/core/test/stub_step.ail:203", instrument: "make world_state", why_unroutable: "live adapter" },
+        { site_key: "src/core/test/stub_step.ail:204", instrument: "make world_state", why_unroutable: "live adapter" }, -- the live `sleep`, declared with the stream-retry backoff: the list is the measured unrouted set plus one stale entry
         { site_key: "src/core/gone.ail:1", instrument: "make world_state", why_unroutable: "moved" }
       ] };
     let rs = validate_routing(d);
