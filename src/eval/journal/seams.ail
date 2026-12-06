@@ -85,6 +85,7 @@ import src/core/dst_fault_catalogue (fault_class_tool_failed, fault_class_tool_c
 import src/core/test/stub_step (StepProvider, PortedWorld, recording_ports, empty_rt)
 import src/core/dst_replay (strict_replay_ok, regression_replay_findings, regression_difference_count)
 import src/eval/journal/digests (eval_payload_digest, eval_system_prefix_digest, eval_raw_frame_digest, eval_arguments_digest_json)
+import src/core/test/effectful_tests (report_effectful_tests)
 
 -- ============================================================================
 -- Structural equality of interactions (the prefix assertion).
@@ -351,7 +352,6 @@ pure func sm_tool(id: string, content: string, duration: int) -> ScriptedTool {
 -- non-retryable Err — where the harness's own empty arm would have served a
 -- fabricated `Ok` turn.
 func test_m8_provider_empty_script() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     let base = sm_base();
     let w = sm_world([], []);
@@ -386,7 +386,6 @@ func test_m8_provider_empty_script() -> bool ! {AI, Clock, Env, FS, IO, Process,
 -- M8 provider, non-empty: exactly one append to an equal prefix; only the
 -- projection is the evaluator's; identity and outcome are the recorder's.
 func test_m8_provider_one_append() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     let base = sm_base();
     let w = sm_world([sm_step("fx prose", ["c1"], ""), sm_step("later", [], "")], []);
@@ -416,7 +415,6 @@ func test_m8_provider_one_append() -> bool ! {AI, Clock, Env, FS, IO, Process, T
 -- A scripted provider fault is still exactly one append, and still a served
 -- (not exhausted) record.
 func test_m8_provider_fault_one_append() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     let w = sm_world([sm_step("", [], "rate_limited")], []);
     let ex = eval_ports(sm_base()).model_step(w, "fx-api", sm_msgs(), AgentTools, sm_noop_chunk);
@@ -431,7 +429,6 @@ func test_m8_provider_fault_one_append() -> bool ! {AI, Clock, Env, FS, IO, Proc
 -- M8 tool, non-empty: served from the queue, one append, the evaluator's
 -- projection (no `replay=unrecorded`), the recorder's outcome and advance.
 func test_m8_tool_one_append() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     let base = sm_base();
     let w = sm_world([], [sm_tool("c1", "fx out", 7), sm_tool("c2", "fx out 2", 0)]);
@@ -459,7 +456,6 @@ func test_m8_tool_one_append() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace
 -- M8 correlation mismatch: the queue head answers another call; the scripted
 -- arm's guard fires, one append, classified by the recorder.
 func test_m8_tool_correlation_mismatch() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     let w = sm_world([], [sm_tool("c2", "fx out", 0)]);
     let inv = sm_inv("c1", "true");
@@ -523,7 +519,6 @@ func sm_guard_holds(mode: string) -> bool ! {AI, Clock, Env, FS, IO, Process, Tr
 }
 
 func test_m8_exactly_one_append_guard() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     sm_guard_holds("zero") && sm_guard_holds("two") && sm_guard_holds("rewrite")
   }
@@ -549,7 +544,25 @@ func sm_offer_swap_detected(w: WorldState) -> bool ! {AI, Clock, Env, FS, IO, Pr
 }
 
 func test_263_offer_only_change_is_a_replay_difference() -> bool ! {AI, Clock, Env, FS, IO, Process, Trace}
-  tests [((), true)]
   {
     sm_offer_swap_detected(sm_world([sm_step("fx", [], "")], [])) && sm_offer_swap_detected(sm_world([], []))
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, Clock, Env, FS, IO, Process, Trace} {
+  report_effectful_tests("src/eval/journal/seams.ail", [
+    ("test_m8_provider_empty_script", test_m8_provider_empty_script()),
+    ("test_m8_provider_one_append", test_m8_provider_one_append()),
+    ("test_m8_provider_fault_one_append", test_m8_provider_fault_one_append()),
+    ("test_m8_tool_one_append", test_m8_tool_one_append()),
+    ("test_m8_tool_correlation_mismatch", test_m8_tool_correlation_mismatch()),
+    ("test_m8_exactly_one_append_guard", test_m8_exactly_one_append_guard()),
+    ("test_263_offer_only_change_is_a_replay_difference", test_263_offer_only_change_is_a_replay_difference())
+  ])
+}

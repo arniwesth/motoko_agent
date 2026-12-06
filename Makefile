@@ -511,7 +511,7 @@ hook_guard:
 DST_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 DST_LOG  ?= .ailang/dst-last.log
 
-DST_TARGETS := test_coverage declared_vs_performed terminal_trace smoke_parity \
+DST_TARGETS := test_coverage effectful_tests declared_vs_performed terminal_trace smoke_parity \
   profile_definition smoke_driver corpus_pr corpus_judge applied_twin strict_replay world_state \
   corpus_rotating driver_plus_compose driver_plus_herdr driver_only seeded_generator \
   event_vocabulary phase_c_l1 recorded_stream driver_plus_no_ops \
@@ -2623,10 +2623,17 @@ smoke_driver:
 		fi; \
 	done; \
 	if ailang test src/core/test/scripted_ports.ail > /dev/null 2>&1; then \
-		echo "  ✓ src/core/test/scripted_ports.ail (10 unit tests)"; \
+		echo "  ✓ src/core/test/scripted_ports.ail (inline unit tests)"; \
 	else \
 		echo "  ✗ src/core/test/scripted_ports.ail"; \
 		ailang test src/core/test/scripted_ports.ail 2>&1 | tail -15; \
+		fail=$$((fail + 1)); \
+	fi; \
+	if ailang run --caps IO --entry run_effectful_tests src/core/test/scripted_ports.ail < /dev/null > /dev/null 2>&1; then \
+		echo "  ✓ src/core/test/scripted_ports.ail (effectful unit tests, see effectful_tests)"; \
+	else \
+		echo "  ✗ src/core/test/scripted_ports.ail run_effectful_tests"; \
+		ailang run --caps IO --entry run_effectful_tests src/core/test/scripted_ports.ail < /dev/null 2>&1 | tail -15; \
 		fail=$$((fail + 1)); \
 	fi; \
 	echo "smoke_driver: $$fail failed"; \
@@ -2966,9 +2973,15 @@ verify_skills_refusal:
 # `ailang test` exits 0 when every test was skipped). A file passes when it ran
 # at least one test and none failed or was skipped; a file that does not
 # compile prints no count line and fails here.
+#
+# The tests in a6b_test.ail and register.ail that declare effects are not inline
+# tests any more (AILANG v0.60.6 refuses those; see effectful_tests). They run
+# here too, through effectful_tests narrowed to this package.
 .PHONY: verify_skills_tests
 verify_skills_tests:
-	@fail=0; for f in skills.ail a6b_test.ail register.ail; do \
+	@fail=0; \
+	$(MAKE) --no-print-directory effectful_tests EFFECTFUL_TESTS_SCOPE=packages/motoko-ext-skills || fail=1; \
+	for f in skills.ail a6b_test.ail register.ail; do \
 		out=$$(ailang test --no-color packages/motoko-ext-skills/$$f 2>&1 < /dev/null); \
 		line=$$(printf '%s\n' "$$out" | grep -E '^[0-9]+ tests:' | tail -1); \
 		if printf '%s\n' "$$line" | grep -qE '^[1-9][0-9]* tests: [0-9]+ passed, 0 failed, 0 skipped'; then \
@@ -3878,6 +3891,56 @@ test_coverage:
 
 test_coverage_selftest:
 	@python3 tools/test_coverage/derive.py --self-test
+
+# ---------------------------------------------------------------------------
+# effectful_tests -- the inline tests `ailang test` no longer runs.
+#
+# Since AILANG v0.60.6 `ailang test` refuses an inline `tests [...]` on a
+# function whose effect row is not empty, and it takes no --caps:
+#
+#   cannot test 'f': it has effects [IO] (inline tests run without
+#   capabilities; only pure functions can be tested inline)
+#
+# 69 tests in ten files were in that state. They declare effects that their stub
+# ports never perform, which is why they passed until then. Each of those files
+# now exports `run_effectful_tests`, which calls them and exits 1 when one fails
+# or when it has none to run (src/core/test/effectful_tests.ail).
+#
+# DISCOVERED, NOT LISTED, for test_coverage's reason: every .ail file under src/
+# and packages/ that exports the entry is run, tracked or not yet added. A new
+# effectful inline test is red in test_coverage ("cannot test"); moving it into
+# its file's runner brings it here with no edit to this target.
+#
+# --caps IO ONLY, so the tests keep the property they had: a test that really
+# performs an effect other than IO fails with "requires capability" instead of
+# passing. AILANG's note about the ungranted rows is expected and filtered.
+#
+# Each file's COUNT line is read as well as its exit status, and it must name at
+# least one passing test. EFFECTFUL_TESTS_SCOPE narrows the walk to one
+# directory; verify_skills_tests uses it for the skills package.
+# ---------------------------------------------------------------------------
+EFFECTFUL_TESTS_SCOPE ?= src packages
+.PHONY: effectful_tests
+effectful_tests:
+	@fail=0; \
+	files=$$(git ls-files -co --exclude-standard $(addsuffix /*.ail,$(EFFECTFUL_TESTS_SCOPE)) \
+	         | xargs -r grep -l '^export func run_effectful_tests()' | sort); \
+	if [ -z "$$files" ]; then \
+		echo "effectful_tests: no .ail file under $(EFFECTFUL_TESTS_SCOPE) exports run_effectful_tests"; \
+		exit 1; \
+	fi; \
+	for f in $$files; do \
+		out=$$(ailang run --caps IO --entry run_effectful_tests "$$f" < /dev/null 2>&1); rc=$$?; \
+		line=$$(printf '%s\n' "$$out" | grep -E '^[^ ].*: [0-9]+ effectful tests passed, [0-9]+ failed$$' | tail -1); \
+		if [ $$rc -eq 0 ] && printf '%s\n' "$$line" | grep -qE ': [1-9][0-9]* effectful tests passed, 0 failed$$'; then \
+			echo "  ✓ $$line"; \
+		else \
+			echo "  ✗ $$f (exit $$rc): $${line:-no count line}"; \
+			printf '%s\n' "$$out" | grep -vE '^Note: entrypoint ' | cut -c1-400 | tail -20; \
+			fail=1; \
+		fi; \
+	done; \
+	[ $$fail -eq 0 ] || { echo "effectful_tests: failures above"; exit 1; }
 
 # ---------------------------------------------------------------------------
 # agent_confined — the boundary checks for .devcontainer/agent_sandbox/

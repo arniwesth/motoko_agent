@@ -37,6 +37,7 @@ import pkg/sunholo/motoko_ext_compaction_structural/compaction_structural (compa
 import pkg/sunholo/motoko_ext_compaction_ai/compaction_ai (compact_with_ai, calibrated_usage_percent)
 import pkg/sunholo/motoko_ext_compaction_ai/types (CompactionAiConfig, default_config)
 import pkg/sunholo/motoko_ext_skills/skills (load_skill, envelope_message, envelope_message_chars, skill_result_envelope, estimate_tokens)
+import std/io (println, exit)
 
 -- ============================================================================
 -- The two limits.
@@ -328,7 +329,6 @@ func ai_compaction(limit: int, msgs: [Msg], cfg: CompactionAiConfig, skill: Msg)
 -- The default configuration keeps a number of recent messages (six), so the
 -- newest tool result is in the recent part whatever its size.
 func test_ai_default_keeps_the_newest_skill() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let limit = working_limit(262144, pinned_tokens());
     match loaded_skill(262144, 60000) {
@@ -352,7 +352,6 @@ func test_ai_default_keeps_the_newest_skill() -> bool ! {AI, IO, Trace}
 -- skill is 15,000 tokens, fits the tail, and is kept with the call that made
 -- it.
 func test_ai_tail_budget_20000_keeps_the_newest_skill() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let limit = working_limit(131472, pinned_tokens());
     match loaded_skill(131472, 60000) {
@@ -371,7 +370,6 @@ func test_ai_tail_budget_20000_keeps_the_newest_skill() -> bool ! {AI, IO, Trace
 -- The same budget under the profile that sets both it and a declared window of
 -- 262,144.
 func test_ai_tail_budget_20000_at_a_large_window_keeps_the_newest_skill() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let limit = working_limit(262144, pinned_tokens());
     match loaded_skill(262144, 60000) {
@@ -391,7 +389,6 @@ func test_ai_tail_budget_20000_at_a_large_window_keeps_the_newest_skill() -> boo
 -- kept. (Working limit 40,000: small enough that the fold cap does not raise
 -- the budget past the skill.)
 func test_ai_smaller_tail_budget_folds_the_newest_skill() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let limit = working_limit(107472, pinned_tokens());
     match loaded_skill(107472, 60000) {
@@ -410,3 +407,41 @@ func test_ai_smaller_tail_budget_folds_the_newest_skill() -> bool ! {AI, IO, Tra
       }
     }
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, IO, Trace} {
+  report_effectful_tests("packages/motoko-ext-skills/a6b_test.ail", [
+    ("test_ai_default_keeps_the_newest_skill", test_ai_default_keeps_the_newest_skill()),
+    ("test_ai_tail_budget_20000_keeps_the_newest_skill", test_ai_tail_budget_20000_keeps_the_newest_skill()),
+    ("test_ai_tail_budget_20000_at_a_large_window_keeps_the_newest_skill", test_ai_tail_budget_20000_at_a_large_window_keeps_the_newest_skill()),
+    ("test_ai_smaller_tail_budget_folds_the_newest_skill", test_ai_smaller_tail_budget_folds_the_newest_skill())
+  ])
+}
+
+-- A copy of src/core/test/effectful_tests.ail's reporter: this package cannot
+-- import that module. Prints one line per failure and a count line, and exits 1
+-- when any test failed or when there was none to run.
+func report_effectful_tests(file: string, results: [(string, bool)]) -> () ! {IO} {
+  report_effectful_each(file, results, 0, 0)
+}
+
+func report_effectful_each(file: string, rs: [(string, bool)], passed: int, failed: int) -> () ! {IO} {
+  match rs {
+    [] => {
+      println("${file}: ${show(passed)} effectful tests passed, ${show(failed)} failed");
+      if failed == 0 && passed > 0 then () else exit(1)
+    },
+    (name, ok) :: rest =>
+      if ok then report_effectful_each(file, rest, passed + 1, failed)
+      else {
+        println("  FAIL ${file}: ${name}");
+        report_effectful_each(file, rest, passed, failed + 1)
+      }
+  }
+}

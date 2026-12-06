@@ -23,6 +23,7 @@ import src/core/ext/runtime (dispatch_tool_policy, dispatch_solver_candidate)
 import pkg/sunholo/motoko_ext_abi/types (empty_ext_world, ExtCtx, ExtEntry, ExtRuntime, ExtWorld, NotReached,
   ToolPolicyDecision, Allow, NoOpinion, Deny, Pending, FinalizeDecision, Accept, NoDecision, ContinueWithFeedback)
 import pkg/sunholo/motoko_ext_conformance/harness (neutral_registration)
+import src/core/test/effectful_tests (report_effectful_tests)
 
 func neutral_ctx() -> ExtCtx {
   {
@@ -71,7 +72,6 @@ pure func judge_tag(d: FinalizeDecision) -> string {
 -- `DescribeTools` plus one neutral atom of each decision variant). Both
 -- dispatchers stay neutral and the world is untouched.
 func neutral_registration_is_neutral_through_the_cursor_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let reg = neutral_registration();
     let rt = neutral_rt([{ id: "neutral", config: reg.config, caps: reg.caps }]);
@@ -81,3 +81,16 @@ func neutral_registration_is_neutral_through_the_cursor_test() -> bool ! {Proces
     let out = dispatch_solver_candidate(rt, ctx, "c");
     tool && judge_tag(out.decision) == "noop;" && encode(out.next_state.token) == encode(clear_holder(w).token)
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {Clock, IO, Process} {
+  report_effectful_tests("src/core/test/ext_neutral_registration.ail", [
+    ("neutral_registration_is_neutral_through_the_cursor_test", neutral_registration_is_neutral_through_the_cursor_test())
+  ])
+}

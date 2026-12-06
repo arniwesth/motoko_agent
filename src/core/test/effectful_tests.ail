@@ -1,0 +1,41 @@
+-- The report for tests that `ailang test` will not run.
+--
+-- Since AILANG v0.60.6 `ailang test` refuses an inline `tests [...]` table on a
+-- function whose effect row is not empty:
+--
+--   cannot test 'f': it has effects [IO] (inline tests run without capabilities;
+--   only pure functions can be tested inline)
+--
+-- and it takes no `--caps`. Until then those tests ran and passed because the
+-- effects they declare are never performed: every one drives stub ports. A module
+-- that holds such tests exports `run_effectful_tests`, which calls each of them and
+-- hands the results here. `make effectful_tests` finds every such entry and runs it
+-- with `--caps IO` alone, so a test that does perform an effect other than IO fails
+-- with "requires capability" instead of passing.
+--
+-- The packages under packages/ cannot import this module and carry a copy of
+-- `report_effectful_tests` of their own.
+module src/core/test/effectful_tests
+
+import std/io (println, exit)
+
+-- Prints one line per failure and a count line, and exits 1 when any test failed or
+-- when there was none to run (an empty runner certifies nothing).
+export func report_effectful_tests(file: string, results: [(string, bool)]) -> () ! {IO} {
+  report_each(file, results, 0, 0)
+}
+
+func report_each(file: string, rs: [(string, bool)], passed: int, failed: int) -> () ! {IO} {
+  match rs {
+    [] => {
+      println("${file}: ${show(passed)} effectful tests passed, ${show(failed)} failed");
+      if failed == 0 && passed > 0 then () else exit(1)
+    },
+    (name, ok) :: rest =>
+      if ok then report_each(file, rest, passed + 1, failed)
+      else {
+        println("  FAIL ${file}: ${name}");
+        report_each(file, rest, passed, failed + 1)
+      }
+  }
+}

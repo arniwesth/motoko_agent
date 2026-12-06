@@ -233,6 +233,14 @@ jobs:
       - name: test_coverage (run every inline test under src/core)
         run: make test_coverage_selftest test_coverage
 
+      # The tests `ailang test` refuses since AILANG v0.60.6 because their
+      # functions declare effects (see the target's comment in the Makefile).
+      # Its own step so a red one names itself. `!cancelled()`: a red
+      # test_coverage must not hide these.
+      - name: effectful_tests (the tests ailang test will not run)
+        if: ${{ !cancelled() }}
+        run: make effectful_tests
+
   # ~6 min: the seeded gate and the three verify ratchets (76 + 42 + 88 s cold),
   # plus the contract policy, which needs the full history its checkout fetches.
   verify:

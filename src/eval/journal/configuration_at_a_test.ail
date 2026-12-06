@@ -26,6 +26,7 @@ import src/core/ports (context_reader_of)
 import src/core/fs_node (FsFile)
 import src/core/test/stub_step (scripted_ports, scripted_world_state)
 import src/eval/journal/configuration (ContextLimitEncoding, EncWindow, EncDisabled, EncMissed, RecordedEnv, EnvPair, profile_config_content, eval_profile_config_path, eval_disabled_profile_value, served_env)
+import src/core/test/effectful_tests (report_effectful_tests)
 
 -- The resolution over a world serving `env` and the profile file.
 func cat_resolved(env: [EnvPair], enc: ContextLimitEncoding) -> string ! {Env, FS, IO, Trace} {
@@ -41,21 +42,18 @@ func cat_served() -> [EnvPair] {
 }
 
 func test_window_resolves_from_the_profile_at_a() -> bool ! {Env, FS, IO, Trace}
-  tests [((), true)]
   {
     cat_resolved(cat_served(), EncWindow(4096)) == "bounded|profile_override|||4096"
       && cat_resolved(cat_served(), EncWindow(200000)) == "bounded|profile_override|||200000"
   }
 
 func test_disabled_is_declared_at_a() -> bool ! {Env, FS, IO, Trace}
-  tests [((), true)]
   {
     cat_resolved(cat_served(), EncDisabled) == "disabled||||0"
       && eval_disabled_profile_value() == disabled_profile_value()
   }
 
 func test_missed_reaches_the_catalogue_at_a() -> bool ! {Env, FS, IO, Trace}
-  tests [((), true)]
   {
     cat_resolved(cat_served(), EncMissed("unknown")) == "unknown||profile_key_absent|catalogue_absent|0"
       && cat_resolved(cat_served(), EncMissed("no_event")) == "unknown||profile_key_absent|catalogue_absent|0"
@@ -65,7 +63,22 @@ func test_missed_reaches_the_catalogue_at_a() -> bool ! {Env, FS, IO, Trace}
 -- under `.motoko/config/default`, the served file is not the one read, and the
 -- window is lost.
 func test_the_served_profile_dir_selects_the_file_at_a() -> bool ! {Env, FS, IO, Trace}
-  tests [((), true)]
   {
     cat_resolved([], EncWindow(4096)) == "unknown||profile_config_absent|catalogue_absent|0"
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {Env, FS, IO, Trace} {
+  report_effectful_tests("src/eval/journal/configuration_at_a_test.ail", [
+    ("test_window_resolves_from_the_profile_at_a", test_window_resolves_from_the_profile_at_a()),
+    ("test_disabled_is_declared_at_a", test_disabled_is_declared_at_a()),
+    ("test_missed_reaches_the_catalogue_at_a", test_missed_reaches_the_catalogue_at_a()),
+    ("test_the_served_profile_dir_selects_the_file_at_a", test_the_served_profile_dir_selects_the_file_at_a())
+  ])
+}

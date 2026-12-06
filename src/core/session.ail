@@ -194,6 +194,7 @@ import src/core/hook_phase (stage_record)
 import src/core/recovery (should_retry_stream_error)
 import src/core/tool_phase (resolve_approval, execute_allowed_tool_call, dispatch_tool_entries_with_builtin, ToolDispatchDone, ToolDispatchPending)
 import src/core/ports (ParkRequest, WakeInput, WakeOutcome, wake_outcome_id, wake_outcome_detail, wake_outcome_of, Settled, Lost, OperatorInput, TimedOut, HostError, Aborted, ScriptedStep, ApprovalAllowed, ApprovalDenied, Ports, PortedProvider, WorldState, empty_world_state, context_reader_of, PathKind, PathMissing, PathFile, PathDir, EnvRead, ClockRead, ToolExec, RequestWitness, ToolFailed, NoTools) import src/core/world_ordinal (advance, request_class_id) -- PLAN-001 P2 Part 1: the request classes and their one writer, joined onto this line so the five clock anchors do not move. WI-D18: PathKind crosses the ABI boundary in `ext_ports_of` and the translation is an exhaustive match, not a string. 031 P1.1: `ToolFailed` imported BY NAME -- ABI 8.0's `ObservedToolOutcome` declares a `ToolFailed` too, and on v0.33.0 an unimported constructor resolves to the EARLIEST import's (the ABI's, line 48); a named import binds ports' (evidence/P1.1/ctor_collision/)
+import src/core/test/effectful_tests (report_effectful_tests)
 
 type SessionPolicy = {
   step: StepPolicy,
@@ -5269,7 +5270,6 @@ pure func test_per_step_usage_kvs_full_cache() -> bool
   }
 
 func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let prior: RuntimeStatusCounts = {
       provider_calls_started: 26,
@@ -5355,7 +5355,6 @@ func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Tra
   }
 
 func test_runtime_status_reports_actual_context_window() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let st: C2LoopState = {
       msgs: [{ role: "system", content: "sys", tool_calls: [], tool_call_id: "", media: [] }],
@@ -5625,7 +5624,6 @@ pure func test_w5_a_wake_opened_run_first_parks_at_p1() -> bool
 -- W5(b): the REAL constructors, not the projection. `scripted_ports` is
 -- effectful, so this test is too (as `test_runtime_status_includes_prior_conversation_counts`).
 func test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let provider: PortedProvider = { ports: scripted_ports(), world: empty_world_state() };
     let fresh = c2_initial_state_with_counts([], provider, provider.world, zero_runtime_status_counts());
@@ -5775,7 +5773,6 @@ pure func test_p4_parked_cursor_rewrites_only_the_request_id_at_the_head() -> bo
 -- in-turn park at `<R'>.p1` while `<R'>.p0` stays the between-turn request's,
 -- and the wake message routed as `user_injected`.
 func test_p4_state_from_parked_applies_the_wake_and_parks_at_p1() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let provider: PortedProvider = { ports: scripted_ports(), world: empty_world_state() };
     let waits = [w4_delegate("h1"), w4_delegate("h2")];
@@ -5956,4 +5953,20 @@ func capped_result_fields(content: string) -> Json {
       ++ (if contains(content, "\"error\":true") then [kv("error", jb(true))] else [])
       ++ (match exit_code { Some(v) => [kv("exit_code", v)], None => [] }))
   } else jo([])
+}
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {IO, Trace} {
+  report_effectful_tests("src/core/session.ail", [
+    ("test_runtime_status_includes_prior_conversation_counts", test_runtime_status_includes_prior_conversation_counts()),
+    ("test_runtime_status_reports_actual_context_window", test_runtime_status_reports_actual_context_window()),
+    ("test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1", test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1()),
+    ("test_p4_state_from_parked_applies_the_wake_and_parks_at_p1", test_p4_state_from_parked_applies_the_wake_and_parks_at_p1())
+  ])
 }
