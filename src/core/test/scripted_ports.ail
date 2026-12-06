@@ -16,6 +16,7 @@ import src/core/test/stub_step (StepProvider, Scripted, ScriptedWorld, Recording
 import src/core/config (CostRates, VerificationConfig)
 import pkg/sunholo/motoko_ext_abi/types (BudgetPlan, ExtRuntime)
 import src/core/session as Session
+import src/core/test/effectful_tests (report_effectful_tests)
 
 export type ScriptedPortsState = {
   model_steps: [ScriptedStep],
@@ -233,18 +234,17 @@ func bounded_exchange(context_window: int, max_output_tokens: int, content: stri
   ports.model_step(
     scripted_world_state([scripted_step()]),
     "bounded-test-model",
-    [{ role: "user", content: content, tool_calls: [], tool_call_id: "", images: [] }],
+    [{ role: "user", content: content, tool_calls: [], tool_call_id: "", media: [] }],
     AgentTools,
     on_chunk
   )
 }
 
 func test_bounded_scripted_ports_accepts_exact_boundary_and_consumes_step() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let content = "abcdefghijklmnopqrstuvwx"; -- 24 chars = 6 tokens.
     let exchange = bounded_exchange(10, 4, content);
-    scripted_provider_input_tokens([{ role: "user", content: content, tool_calls: [], tool_call_id: "", images: [] }]) == 6
+    scripted_provider_input_tokens([{ role: "user", content: content, tool_calls: [], tool_call_id: "", media: [] }]) == 6
       && match exchange.result {
         Ok(_) => List.length(exchange.next_state.script) == 0,
         Err(_) => false
@@ -252,7 +252,6 @@ func test_bounded_scripted_ports_accepts_exact_boundary_and_consumes_step() -> b
   }
 
 func test_bounded_scripted_ports_rejects_overflow_without_consuming_step() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let exchange = bounded_exchange(10, 4, "abcdefghijklmnopqrstuvwxyzab"); -- 28 chars = 7 tokens.
     match exchange.result {
@@ -264,7 +263,6 @@ func test_bounded_scripted_ports_rejects_overflow_without_consuming_step() -> bo
   }
 
 func test_bounded_scripted_ports_zero_window_is_unbounded() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let exchange = bounded_exchange(0, 4, "abcdefghijklmnopqrstuvwxyzab");
     match exchange.result {
@@ -274,7 +272,6 @@ func test_bounded_scripted_ports_zero_window_is_unbounded() -> bool ! {AI, IO, T
   }
 
 func test_bounded_scripted_ports_negative_allowance_fails_open() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let exchange = bounded_exchange(10, -1, "abcdefghijklmnopqrstuvwxyzab");
     match exchange.result {
@@ -282,3 +279,19 @@ func test_bounded_scripted_ports_negative_allowance_fails_open() -> bool ! {AI, 
       Err(_) => false
     }
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, IO, Trace} {
+  report_effectful_tests("src/core/test/scripted_ports.ail", [
+    ("test_bounded_scripted_ports_accepts_exact_boundary_and_consumes_step", test_bounded_scripted_ports_accepts_exact_boundary_and_consumes_step()),
+    ("test_bounded_scripted_ports_rejects_overflow_without_consuming_step", test_bounded_scripted_ports_rejects_overflow_without_consuming_step()),
+    ("test_bounded_scripted_ports_zero_window_is_unbounded", test_bounded_scripted_ports_zero_window_is_unbounded()),
+    ("test_bounded_scripted_ports_negative_allowance_fails_open", test_bounded_scripted_ports_negative_allowance_fails_open())
+  ])
+}

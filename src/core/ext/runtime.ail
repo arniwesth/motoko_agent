@@ -36,7 +36,7 @@ import src/core/types (Msg)
 import src/core/ext_world (stamp_holder, clear_holder)
 import src/core/ext/registry_generated (parse_core_ext_order)
 import pkg/sunholo/motoko_ext_conformance/invariants (validate_compactor_output)
-import src/core/ext/ctx_defaults (noop_ext_ports, empty_ext_artifacts, zero_token_telemetry, empty_tool_evidence)
+import src/core/ext/ctx_defaults (noop_ext_ports, empty_ext_artifacts, zero_token_telemetry, empty_tool_evidence) import src/core/test/effectful_tests (report_effectful_tests) -- joined onto this line so the A5 attribution anchor at :199 does not move
 
 export type StageOutcome = StageApplied(string) | StageRejected(string) | StageObserved(string, [DiagnosticField]) | StagePassed
 export type PreStepStage = { ext_id: string, atom: int, outcome: StageOutcome } -- B6: atom identity is TYPED here (index within the Compactor kind, B8), never stamped into `ext_id`
@@ -1072,7 +1072,7 @@ func chain_hook_observed() -> ExtEntry {
 }
 
 func observed_stage_normalizes_and_preserves_flow_test() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace}
-  tests [((), true)]{
+  {
     let artifacts = jo([kv("sentinel", js("unchanged"))]);
     let ctx = { smoke_ctx() | artifacts: artifacts };
     let input = [chain_msg("user", "unchanged")];
@@ -1134,7 +1134,7 @@ func stages_are_applied_rejected_applied(stages: [PreStepStage]) -> bool {
 }
 
 func dispatch_pre_step_chain_fold_test() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace}
-  tests [((), true)]{
+  {
     let vchain: VerificationConfig = { enabled: false, command: "make check_core" };
     let rt = { registry: { entries: [chain_hook_a(), chain_hook_b_bad(), chain_hook_c()] }, strict_mode: false, verification: vchain };
     let result = dispatch_pre_step_chain(rt, smoke_ctx(), [chain_call_msg("tc-chain"), chain_tool_msg("tc-chain", "original")]);
@@ -1152,7 +1152,7 @@ func dispatch_pre_step_chain_fold_test() -> bool ! {AI, Clock, Env, FS, IO, Net,
   }
 
 func dispatch_smoke_record_hooks() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, Rand, SharedMem, Stream, Trace}
-  tests [((), true)]{
+  {
     let vsmoke: VerificationConfig = { enabled: false, command: "make check_core" };
     let rt = { registry: { entries: [smoke_hook_a(), smoke_hook_b()] }, strict_mode: false, verification: vsmoke };
     let ctx = smoke_ctx();
@@ -1219,7 +1219,7 @@ func merge_deny_over_pending() -> bool
 
 -- dispatch_tool_policy returns Pending when an extension hook returns it.
 func dispatch_pending_hook() -> bool ! {Clock, IO}
-  tests [((), true)]{
+  {
     -- B8: a policy-only registration; one atom is a whole registration at 6.0.
     let pending_hook: ExtEntry = {
       id: "pending_hook",
@@ -1276,7 +1276,7 @@ func pre_step_stage_carries_a_typed_atom_test() -> bool
 -- B8: two Compactor atoms in ONE registration (D4 signed off) are chained in
 -- list order and carry atom indices 0 and 1; a second extension restarts at 0.
 func second_compactor_atom_is_index_one_test() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace}
-  tests [((), true)]{
+  {
     let pass = func(ctx: AiCtx, _msgs: [Msg]) -> PreStepOutcome ! {AI, IO, Trace} { { decision: PassThrough, next_state: ctx.world } };
     let two: ExtEntry = { id: "two", config: jo([]), caps: [Compactor(pass), ToolPolicy(\_ctx _call. NoOpinion), Compactor(pass)] };
     let one: ExtEntry = { id: "one", config: jo([]), caps: [Compactor(pass)] };
@@ -1393,7 +1393,7 @@ pure func stamp_rt(entries: [ExtEntry]) -> ExtRuntime {
 }
 
 func stamped_prompt_shaper_test() -> bool ! {IO, Clock}
-  tests [((), true)]{
+  {
     let shape = func(ctx: PureCtx) -> PromptPatch { { prepend: [], append: [cfg_tag(ctx.ext_config)] } };
     let a: ExtEntry = { id: "pa", config: tagged("A"), caps: [PromptShaper(shape)] };
     let b: ExtEntry = { id: "pb", config: tagged("B"), caps: [PromptShaper(shape)] };
@@ -1401,7 +1401,7 @@ func stamped_prompt_shaper_test() -> bool ! {IO, Clock}
   }
 
 func stamped_budget_shaper_test() -> bool ! {IO, Clock}
-  tests [((), true)]{
+  {
     let total_if_a = func(ctx: PureCtx, _p: BudgetPlan) -> BudgetPatch {
       { requested_total: Some(if cfg_tag(ctx.ext_config) == "A" then 7 else 1), requested_solver: None, requested_verifier: None }
     };
@@ -1415,7 +1415,7 @@ func stamped_budget_shaper_test() -> bool ! {IO, Clock}
   }
 
 func stamped_compactor_test() -> bool ! {AI, Clock, IO, Trace}
-  tests [((), true)]{
+  {
     let tag_stage = func(ctx: AiCtx, msgs: [Msg]) -> PreStepOutcome ! {AI, IO, Trace} {
       { decision: Compacted(msgs ++ [chain_msg("user", cfg_tag(ctx.ext_config))], "tag", jo([])), next_state: ctx.world }
     };
@@ -1429,7 +1429,7 @@ func stamped_compactor_test() -> bool ! {AI, Clock, IO, Trace}
   }
 
 func stamped_tool_policy_test() -> bool ! {IO, Clock}
-  tests [((), true)]{
+  {
     let deny_if_a = func(ctx: PureCtx, _c: ToolCallEnvelope) -> ToolPolicyDecision { if cfg_tag(ctx.ext_config) == "A" then Deny("A") else Allow };
     let silent_if_b = func(ctx: PureCtx, _c: ToolCallEnvelope) -> ToolPolicyDecision { if cfg_tag(ctx.ext_config) == "B" then NoOpinion else Deny("wrong") };
     let a: ExtEntry = { id: "ta", config: tagged("A"), caps: [ToolPolicy(deny_if_a)] };
@@ -1441,7 +1441,7 @@ func stamped_tool_policy_test() -> bool ! {IO, Clock}
   }
 
 func stamped_tool_provider_test() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]{
+  {
     let echo = func(ctx: ProviderCtx, call: ToolCallEnvelope) -> ToolHandleOutcome ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace} {
       { decision: Handled({ tool_call_id: call.id, tool: call.tool, exit_code: 0, stdout: cfg_tag(ctx.ext_config), stderr: "", metadata: jo([]) }), next_state: ctx.world }
     };
@@ -1454,7 +1454,7 @@ func stamped_tool_provider_test() -> bool ! {IO, Process, FS, AI, Env, Net, Shar
   }
 
 func stamped_response_interceptor_test() -> bool ! {IO, Process, FS, Clock}
-  tests [((), true)]{
+  {
     let pass_if_a = func(ctx: InterceptCtx, _r: string) -> ResponseInterceptOutcome ! {IO, Process, FS, Clock} {
       { decision: if cfg_tag(ctx.ext_config) == "A" then NoIntercept else InterceptHandled({ tool_call_id: "x", tool: "x", exit_code: 1, stdout: "wrong", stderr: "", metadata: jo([]) }), next_state: ctx.world }
     };
@@ -1470,7 +1470,7 @@ func stamped_response_interceptor_test() -> bool ! {IO, Process, FS, Clock}
   }
 
 func stamped_solver_judge_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]{
+  {
     let silent_if_a = func(ctx: ProcessCtx, _c: string) -> FinalizeOutcome ! {Process} {
       { decision: if cfg_tag(ctx.ext_config) == "A" then NoDecision else ContinueWithFeedback("wrong"), next_state: ctx.world }
     };
@@ -1493,7 +1493,7 @@ pure func published_tmp(actions: [ExitAction]) -> string {
 }
 
 func stamped_exit_intent_test() -> bool ! {FS}
-  tests [((), true)]{
+  {
     let publish = func(ctx: FsCtx) -> ExitIntentOutcome ! {FS} {
       { actions: [PublishFile({ tmp: cfg_tag(ctx.ext_config), dest: "d", expect_sha256: "" })], next_state: ctx.world }
     };
@@ -1508,7 +1508,7 @@ func stamped_exit_intent_test() -> bool ! {FS}
 -- Also the 7.3 bootstrap rule, now structural in the projection: the declarer
 -- sees `work_in_flight: []` even when the host's context carries an aggregate.
 func stamped_work_in_flight_test() -> bool ! {FS}
-  tests [((), true)]{
+  {
     let declare = func(ctx: FsCtx) -> WorkOutcome ! {FS} {
       { items: [{ label: cfg_tag(ctx.ext_config), detail: match ctx.work_in_flight { [] => "bootstrap-empty", _ => "aggregate-leaked" } }], next_state: ctx.world }
     };
@@ -1709,7 +1709,6 @@ func stub_answers_unavailable_unconfigured_with_zero_usage_test() -> bool
 -- stub's observation: a queried Deny first does not stop the legacy Pending or
 -- the immediate Allow behind it. The merge then picks the first Deny.
 func tool_cursor_runs_every_atom_in_order_test() -> bool ! {IO, Clock}
-  tests [((), true)]
   {
     let rt = stamp_rt([tool_query_entry("A"), legacy_policy_entry("B", Pending("B", DenyAfterTimeout)), tool_immediate_entry("C", allow_now), tool_query_entry("D")]);
     let votes = collect_tool_decisions(rt.registry.entries, smoke_ctx(), probe_call());
@@ -1719,7 +1718,6 @@ func tool_cursor_runs_every_atom_in_order_test() -> bool ! {IO, Clock}
   }
 
 func finalize_cursor_runs_every_atom_in_order_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let rt = stamp_rt([judge_query_entry("A"), legacy_judge_entry("B", Accept), judge_immediate_entry("C", accept_now), judge_query_entry("D")]);
     let ctx = smoke_ctx();
@@ -1733,7 +1731,6 @@ func finalize_cursor_runs_every_atom_in_order_test() -> bool ! {Process, IO, Clo
 -- fold's successor after declared atoms alone is the input world, holder
 -- cleared exactly as every dispatcher clears it.
 func declared_atoms_leave_the_world_untouched_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let w: ExtWorld = { token: jo([kv("trace", js("before;")), kv("ordinal", jnum(7.0))]) };
     let ctx = { smoke_ctx() | world: w };
@@ -1749,7 +1746,6 @@ func declared_atoms_leave_the_world_untouched_test() -> bool ! {Process, IO, Clo
 -- Finalize: the FIRST ContinueWithFeedback wins; a declared immediate Accept
 -- does not out-vote a later legacy ContinueWithFeedback.
 func tool_policy_legacy_vs_declared_precedence_test() -> bool ! {IO, Clock}
-  tests [((), true)]
   {
     let ctx = smoke_ctx();
     let c = probe_call();
@@ -1764,7 +1760,6 @@ func tool_policy_legacy_vs_declared_precedence_test() -> bool ! {IO, Clock}
   }
 
 func finalize_legacy_vs_declared_precedence_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let ctx = smoke_ctx();
     let continue_legacy_first = judge_tag(dispatch_solver_candidate(stamp_rt([legacy_judge_entry("L", ContinueWithFeedback("L")), judge_immediate_entry("D", continue_now)]), ctx, "c").decision) == "continue(L);";
@@ -1859,7 +1854,6 @@ func evidence_work(ctx: FsCtx) -> WorkOutcome ! {FS} {
 -- every ordinary view projected from it shows them: a prompt shaper, a legacy
 -- tool policy, a legacy judge (ProcessCtx), a work declarer (FsCtx).
 func ordinary_sites_see_truthful_defaults_test() -> bool ! {Process, IO, Clock, FS}
-  tests [((), true)]
   {
     let e: ExtEntry = { id: "o#0", config: jo([]), caps: [PromptShaper(evidence_shaper), ToolPolicy(evidence_policy), SolverJudge(evidence_judge), WorkInFlight("w", evidence_work)] };
     let rt = stamp_rt([e]);
@@ -1876,7 +1870,6 @@ func ordinary_sites_see_truthful_defaults_test() -> bool ! {Process, IO, Clock, 
 -- state: `decision_state = None` at ordinary sites is the runtime's, not a
 -- property each host literal must remember.
 func ordinary_sites_see_none_whatever_the_host_carries_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let e: ExtEntry = { id: "o#0", config: jo([]), caps: [PromptShaper(evidence_shaper), ToolPolicy(evidence_policy), SolverJudge(evidence_judge)] };
     let rt = stamp_rt([e]);
@@ -1935,7 +1928,6 @@ pure func state_tool_interpret(ctx: PureCtx, _call: ToolCallEnvelope, req: Decis
 -- immediate path (prepare) and the query path (prepare and interpret); and a
 -- legacy judge behind a declared one in the SAME extension sees `None` again.
 func decision_solver_judge_sees_its_own_state_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let a: ExtEntry = { id: "ga#0", config: jo([]), caps: [DecisionSolverJudge(descriptor_a(), state_judge_now, neutral_interpret), SolverJudge(evidence_judge)] };
     let b: ExtEntry = { id: "gb#1", config: jo([]), caps: [DecisionSolverJudge(descriptor_b(), state_judge_ask, state_judge_interpret)] };
@@ -1949,7 +1941,6 @@ func decision_solver_judge_sees_its_own_state_test() -> bool ! {Process, IO, Clo
 -- ...and a `DecisionToolPolicy` atom likewise, the descriptors swapped between
 -- the two extensions so the state follows the atom, not the position.
 func decision_tool_policy_sees_its_own_state_test() -> bool ! {IO, Clock}
-  tests [((), true)]
   {
     let a: ExtEntry = { id: "pa#0", config: jo([]), caps: [DecisionToolPolicy(descriptor_b(), state_tool_now, never_tool_interpret), ToolPolicy(evidence_policy)] };
     let b: ExtEntry = { id: "pb#1", config: jo([]), caps: [DecisionToolPolicy(descriptor_a(), state_tool_ask, state_tool_interpret)] };
@@ -1963,7 +1954,6 @@ func decision_tool_policy_sees_its_own_state_test() -> bool ! {IO, Clock}
 -- One extension declaring BOTH decision variants: each atom sees its own
 -- descriptor at its own site, never the other family's.
 func both_families_in_one_extension_see_their_own_state_test() -> bool ! {Process, IO, Clock}
-  tests [((), true)]
   {
     let e: ExtEntry = { id: "both#0", config: jo([]), caps: [DecisionSolverJudge(descriptor_a(), state_judge_now, neutral_interpret), DecisionToolPolicy(descriptor_b(), state_tool_now, never_tool_interpret)] };
     let rt = stamp_rt([e]);
@@ -1971,3 +1961,39 @@ func both_families_in_one_extension_see_their_own_state_test() -> bool ! {Proces
     let tool = tool_tag(dispatch_tool_policy(rt, smoke_ctx(), probe_call())) == "deny(${expected_b("both#0", "tool_policy")});";
     judge && tool
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, Clock, Env, FS, IO, Net, Process, Rand, SharedMem, Stream, Trace} {
+  report_effectful_tests("src/core/ext/runtime.ail", [
+    ("observed_stage_normalizes_and_preserves_flow_test", observed_stage_normalizes_and_preserves_flow_test()),
+    ("dispatch_pre_step_chain_fold_test", dispatch_pre_step_chain_fold_test()),
+    ("dispatch_smoke_record_hooks", dispatch_smoke_record_hooks()),
+    ("dispatch_pending_hook", dispatch_pending_hook()),
+    ("second_compactor_atom_is_index_one_test", second_compactor_atom_is_index_one_test()),
+    ("stamped_prompt_shaper_test", stamped_prompt_shaper_test()),
+    ("stamped_budget_shaper_test", stamped_budget_shaper_test()),
+    ("stamped_compactor_test", stamped_compactor_test()),
+    ("stamped_tool_policy_test", stamped_tool_policy_test()),
+    ("stamped_tool_provider_test", stamped_tool_provider_test()),
+    ("stamped_response_interceptor_test", stamped_response_interceptor_test()),
+    ("stamped_solver_judge_test", stamped_solver_judge_test()),
+    ("stamped_exit_intent_test", stamped_exit_intent_test()),
+    ("stamped_work_in_flight_test", stamped_work_in_flight_test()),
+    ("tool_cursor_runs_every_atom_in_order_test", tool_cursor_runs_every_atom_in_order_test()),
+    ("finalize_cursor_runs_every_atom_in_order_test", finalize_cursor_runs_every_atom_in_order_test()),
+    ("declared_atoms_leave_the_world_untouched_test", declared_atoms_leave_the_world_untouched_test()),
+    ("tool_policy_legacy_vs_declared_precedence_test", tool_policy_legacy_vs_declared_precedence_test()),
+    ("finalize_legacy_vs_declared_precedence_test", finalize_legacy_vs_declared_precedence_test()),
+    ("ordinary_sites_see_truthful_defaults_test", ordinary_sites_see_truthful_defaults_test()),
+    ("ordinary_sites_see_none_whatever_the_host_carries_test", ordinary_sites_see_none_whatever_the_host_carries_test()),
+    ("decision_solver_judge_sees_its_own_state_test", decision_solver_judge_sees_its_own_state_test()),
+    ("decision_tool_policy_sees_its_own_state_test", decision_tool_policy_sees_its_own_state_test()),
+    ("both_families_in_one_extension_see_their_own_state_test", both_families_in_one_extension_see_their_own_state_test())
+  ])
+}

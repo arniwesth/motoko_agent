@@ -18,6 +18,8 @@ read as outside the fragment.)
              be decided. This is the candidate list.
   SKIPPED    outside, with the verifier's reason (recursive callee, unencodable
              builtin, unencodable type).
+  INCONCLUSIVE  inside, but the solver could not decide even the trivial
+             contract (timeout); a real one may fare no better.
   ERROR      the encoder reached the body and failed on it.
   EFFECTS    declares an effect row, so `isPure` rejects it before the body is
              read. Not probed.
@@ -126,7 +128,9 @@ def next_clause(text: str, at: int) -> str:
     return ""
 
 
-VERDICT = re.compile(r"\b(VERIFIED|SKIPPED|ERROR)\s+(\w+)\b")
+# AILANG v1.0 qualifies a verdict (`VERIFIED (bounded: depth 3) f`,
+# `INCONCLUSIVE (bounded: ...) f`); a bounded VERIFIED is still in the fragment.
+VERDICT = re.compile(r"\b(VERIFIED|INCONCLUSIVE|SKIPPED|ERROR)(?:\s+\([^)]*\))?\s+(\w+)\b")
 
 
 def probe_module(path: Path, keep: bool = False) -> dict[str, tuple[str, str]]:
@@ -242,7 +246,7 @@ def main() -> int:
 
     counts = collections.Counter(v[0] for f in results.values() for v in f.values())
     print(f"\nsurvey: {sum(counts.values())} declarations probed across {len(results)} modules")
-    for k in ("VERIFIED", "SKIPPED", "ERROR", "EFFECTS", "NOCOMPILE", "UNREADABLE", "ABSENT"):
+    for k in ("VERIFIED", "INCONCLUSIVE", "SKIPPED", "ERROR", "EFFECTS", "NOCOMPILE", "UNREADABLE", "ABSENT"):
         if counts.get(k):
             print(f"  {counts[k]:5d}  {k}")
     print(f"\n  of {counts.get('VERIFIED', 0)} in fragment: {prod} in production modules, "

@@ -35,7 +35,7 @@ import std/string (trim, startsWith, substring, toLower, contains, find)
 import std/string as Str (length)
 import std/fs (writeFileResult)
 import std/process (ProcessError, ProcessOutput)
-import std/crypto (sha256Hex)
+import std/crypto (sha256Hex) import src/core/test/effectful_tests (report_effectful_tests) -- joined onto this line so the five clock anchors do not move
 import std/trace as Trace
 import src/core/tool_catalog (tools_with_extensions)
 import src/core/tool_contract (call_to_json)
@@ -764,7 +764,7 @@ pure func runtime_status_tool_message(call: ToolCall, content: string) -> Option
     content: content,
     tool_calls: [],
     tool_call_id: call.id,
-    images: []
+    media: []
   }) else None
 }
 
@@ -2069,7 +2069,7 @@ func policy_denied_message(call: ToolCall, reason: string) -> Message {
     content: denial_payload,
     tool_calls: [],
     tool_call_id: call.id,
-    images: []
+    media: []
   }
 }
 
@@ -2857,7 +2857,7 @@ pure func wake_message(wake: WakeInput) -> Message {
     HostError(m) => "${tag} Wake: the host could not observe the open waits (${m}). They stay open.",
     Aborted => "${tag} Wake: the park was cancelled (${wake.wait_id})."
   };
-  { role: "user", content: content, tool_calls: [], tool_call_id: "", images: [] }
+  { role: "user", content: content, tool_calls: [], tool_call_id: "", media: [] }
 }
 
 -- R2: the dropped reply's `warning`, naming both sides of the mismatch. Not a
@@ -4340,7 +4340,7 @@ func conversation_loop_v2_with_policy(
           content: content,
           tool_calls: [],
           tool_call_id: "",
-          images: []
+          media: []
         };
         -- ADR-003 D1/D5: `run_started` names the run it opens. The identity is
         -- built BEFORE the banner rather than after it — same value, same
@@ -5234,7 +5234,7 @@ pure func kv_len(xs: [{key: string, value: Json}]) -> int {
 
 pure func mk_test_step_result(input: int, output: int, cr: int, cc: int) -> StepResult {
   {
-    message: { role: "assistant", content: "", tool_calls: [], tool_call_id: "", images: [] },
+    message: { role: "assistant", content: "", tool_calls: [], tool_call_id: "", media: [] },
     tool_calls: [],
     finish_reason: "stop",
     input_tokens: input,
@@ -5269,7 +5269,6 @@ pure func test_per_step_usage_kvs_full_cache() -> bool
   }
 
 func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let prior: RuntimeStatusCounts = {
       provider_calls_started: 26,
@@ -5304,7 +5303,7 @@ func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Tra
       ]
     };
     let st: C2LoopState = {
-      msgs: [{ role: "system", content: "sys", tool_calls: [], tool_call_id: "", images: [] }],
+      msgs: [{ role: "system", content: "sys", tool_calls: [], tool_call_id: "", media: [] }],
       step_idx: 1,
       totals: zero_totals(),
       ext_artifacts: jo([]),
@@ -5355,10 +5354,9 @@ func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Tra
   }
 
 func test_runtime_status_reports_actual_context_window() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let st: C2LoopState = {
-      msgs: [{ role: "system", content: "sys", tool_calls: [], tool_call_id: "", images: [] }],
+      msgs: [{ role: "system", content: "sys", tool_calls: [], tool_call_id: "", media: [] }],
       step_idx: 1,
       totals: zero_totals(),
       ext_artifacts: jo([]),
@@ -5625,7 +5623,6 @@ pure func test_w5_a_wake_opened_run_first_parks_at_p1() -> bool
 -- W5(b): the REAL constructors, not the projection. `scripted_ports` is
 -- effectful, so this test is too (as `test_runtime_status_includes_prior_conversation_counts`).
 func test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let provider: PortedProvider = { ports: scripted_ports(), world: empty_world_state() };
     let fresh = c2_initial_state_with_counts([], provider, provider.world, zero_runtime_status_counts());
@@ -5733,8 +5730,8 @@ pure func test_both_open_sentence_names_every_open_wait_on_the_delegate_result()
   {
     let calls: [ToolCall] = [{ id: "c2", name: "Delegate", arguments: "{}" }, { id: "c3", name: "ReadFile", arguments: "{}" }];
     let msgs: [Message] = [
-      { role: "tool", content: "launched", tool_calls: [], tool_call_id: "c2", images: [] },
-      { role: "tool", content: "file", tool_calls: [], tool_call_id: "c3", images: [] }
+      { role: "tool", content: "launched", tool_calls: [], tool_call_id: "c2", media: [] },
+      { role: "tool", content: "file", tool_calls: [], tool_call_id: "c3", media: [] }
     ];
     let before = [w4_delegate("h1")];
     let after = [w4_delegate("h1"), w4_delegate("h2")];
@@ -5775,7 +5772,6 @@ pure func test_p4_parked_cursor_rewrites_only_the_request_id_at_the_head() -> bo
 -- in-turn park at `<R'>.p1` while `<R'>.p0` stays the between-turn request's,
 -- and the wake message routed as `user_injected`.
 func test_p4_state_from_parked_applies_the_wake_and_parks_at_p1() -> bool ! {IO, Trace}
-  tests [((), true)]
   {
     let provider: PortedProvider = { ports: scripted_ports(), world: empty_world_state() };
     let waits = [w4_delegate("h1"), w4_delegate("h2")];
@@ -5878,7 +5874,7 @@ func test_w7_outcome_text_legacy_and_completed_are_unchanged() -> bool
 -- native tool's content takes its `exit_code` from `tool_result_exit_code`, the
 -- accessor the typed path reads. At the end of the file so no anchor moves.
 func t333_tool_msg(content: string) -> Message {
-  { role: "tool", content: content, tool_calls: [], tool_call_id: "tc", images: [] }
+  { role: "tool", content: content, tool_calls: [], tool_call_id: "tc", media: [] }
 }
 
 func t333_wire(rs: [Json]) -> string {
@@ -5956,4 +5952,20 @@ func capped_result_fields(content: string) -> Json {
       ++ (if contains(content, "\"error\":true") then [kv("error", jb(true))] else [])
       ++ (match exit_code { Some(v) => [kv("exit_code", v)], None => [] }))
   } else jo([])
+}
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {IO, Trace} {
+  report_effectful_tests("src/core/session.ail", [
+    ("test_runtime_status_includes_prior_conversation_counts", test_runtime_status_includes_prior_conversation_counts()),
+    ("test_runtime_status_reports_actual_context_window", test_runtime_status_reports_actual_context_window()),
+    ("test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1", test_w5_constructors_start_at_zero_and_a_seeded_state_parks_at_p1()),
+    ("test_p4_state_from_parked_applies_the_wake_and_parks_at_p1", test_p4_state_from_parked_applies_the_wake_and_parks_at_p1())
+  ])
 }

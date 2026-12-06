@@ -82,15 +82,18 @@ run_case() {
   pass=$((pass + 1))
 }
 
+# The expected counterexamples name a parameter as the source declares it
+# (`s: String = ";"`), as AILANG v0.64 does. v0.60.4 printed the solver's symbol
+# for it (`$p_s: String = ";"`); the pattern is a substring of both forms.
 echo "verify_mutations: falsifying the guard contracts in src/core/"
 
 run_case src/core/tool_runtime.ail has_shell_tokens \
   '    || contains(s, ";")' \
-  '$p_s: String = ";"'
+  's: String = ";"'
 
 run_case src/core/tool_runtime.ail shell_command_needs_wrap \
   '    || cmd == "sh"' \
-  '$p_cmd: String = "sh"'
+  'cmd: String = "sh"'
 
 run_case src/core/tool_runtime.ail starts_with_root_dir \
   '  startsWith(path, "Users/")   ||' \
@@ -109,7 +112,7 @@ run_case src/core/recovery.ail should_retry_stream_error \
 # a secret reaches the trace.
 run_case src/core/session.ail trace_sensitive_key \
   '    || key == "cmd"' \
-  '$p_key: String = "cmd"'
+  'key: String = "cmd"'
 
 echo "verify_mutations: $pass falsified, $fail unfalsified"
 [ "$fail" -eq 0 ]

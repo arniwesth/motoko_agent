@@ -49,6 +49,7 @@ import pkg/sunholo/motoko_ext_skills/skills (
   skill_names, skill_tool_description, no_skills_description, skill_tool_instruction,
   load_skill, skill_result_envelope
 )
+import std/io (println, exit)
 
 -- ============================================================================
 -- The fixed strings.
@@ -613,7 +614,6 @@ pure func world_after_reading(skill: string) -> string {
 
 -- A6: a present file. The result is the directory line, then the whole file.
 func test_a6_present_file_loads_through_the_port() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let text = stamp_md("# Stamp\n\nWrite STAMP.txt.\n");
     let r = call_with(indexed(), Some(text), ".", 0, name_arg("workdir-stamp"));
@@ -627,7 +627,6 @@ func test_a6_present_file_loads_through_the_port() -> bool ! {IO, Process, FS, A
 
 -- A6: an absent file is a tool error (D10: gone since startup).
 func test_a6_absent_file_is_a_tool_error() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let r = call_with(indexed(), None, ".", 0, name_arg("workdir-stamp"));
     r.handled
@@ -640,7 +639,6 @@ func test_a6_absent_file_is_a_tool_error() -> bool ! {IO, Process, FS, AI, Env, 
 -- returns, for a present file and an absent one. The token also shows the one
 -- path read: the bare relative spelling of D7.
 func test_a6_the_ports_world_is_returned() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let stamp = call_with(indexed(), Some(stamp_md("")), ".", 0, name_arg("workdir-stamp"));
     -- `observer` is indexed, and the world holds no file at its path
@@ -657,7 +655,6 @@ func test_a6_the_ports_world_is_returned() -> bool ! {IO, Process, FS, AI, Env, 
 -- A9: a name not in the index is an error listing the names, and nothing is
 -- read: the world is the one the handler was given.
 func test_a9_unknown_name_lists_the_names_and_reads_nothing() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let unknown = call_with(indexed(), Some(stamp_md("")), ".", 0, name_arg("nope"));
     let pathy = call_with(indexed(), Some(stamp_md("")), ".", 0, name_arg("../config/dogfood"));
@@ -680,7 +677,6 @@ func test_a9_unknown_name_lists_the_names_and_reads_nothing() -> bool ! {IO, Pro
 -- A9: the file is read on every call, so an edit to the text is in the next
 -- result, while the index stays what registration captured.
 func test_a9_an_edit_to_the_text_is_in_the_next_result() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let first = call_with(indexed(), Some(stamp_md("# Stamp\n")), ".", 0, name_arg("workdir-stamp"));
     let second = call_with(indexed(), Some(stamp_md("# Stamp, edited\n\nA new step.\n")), ".", 0, name_arg("workdir-stamp"));
@@ -695,7 +691,6 @@ func test_a9_an_edit_to_the_text_is_in_the_next_result() -> bool ! {IO, Process,
 -- A9: an edit that breaks a V-rule, or grows the file past V7, is a tool error
 -- naming the rule, and nothing is delivered.
 func test_a9_a_broken_edit_is_a_tool_error_naming_the_rule() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let v4 = call_with(indexed(), Some("# no frontmatter here\n"), ".", 0, name_arg("workdir-stamp"));
     let v5 = call_with(indexed(), Some("---\nname: other-name\ndescription: d\n---\n"), ".", 0, name_arg("workdir-stamp"));
@@ -712,7 +707,6 @@ func test_a9_a_broken_edit_is_a_tool_error_naming_the_rule() -> bool ! {IO, Proc
 
 -- D8: the size check, against the handler's `ctx.context_limit`.
 func test_d8_a_skill_that_does_not_fit_is_a_tool_error() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let text = stamp_md(repeat("0123456789", 400));
     let small = call_with(indexed(), Some(text), ".", 4000, name_arg("workdir-stamp"));
@@ -728,7 +722,6 @@ func test_d8_a_skill_that_does_not_fit_is_a_tool_error() -> bool ! {IO, Process,
 -- D2, A4: with a refusal recorded every call returns the refusal, whatever it
 -- names, and no file is read.
 func test_d2_with_a_refusal_every_call_returns_it() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let cfg = skills_config(refused_scan(), true);
     let valid_on_disk = call_with(cfg, Some(stamp_md("")), ".", 0, name_arg("workdir-stamp"));
@@ -746,7 +739,6 @@ func test_d2_with_a_refusal_every_call_returns_it() -> bool ! {IO, Process, FS, 
 -- D7: started without the sandbox and with a workdir other than `.`, the
 -- handler says so instead of loading, and reads nothing.
 func test_d7_unsandboxed_launch_with_another_workdir_does_not_load() -> bool ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace}
-  tests [((), true)]
   {
     let unsandboxed = skills_config(two_skills(), false);
     let elsewhere = call_with(unsandboxed, Some(stamp_md("")), "/srv/project", 0, name_arg("workdir-stamp"));
@@ -768,3 +760,46 @@ func test_d7_unsandboxed_launch_with_another_workdir_does_not_load() -> bool ! {
       -- the refusal is reported ahead of the launch check
       && call_with(skills_config(refused_scan(), false), Some(stamp_md("")), "/srv/project", 0, name_arg("workdir-stamp")).stderr == refusal_of(refused_scan())
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, Clock, Env, FS, IO, Net, Process, Rand, SharedMem, Stream, Trace} {
+  report_effectful_tests("packages/motoko-ext-skills/register.ail", [
+    ("test_a6_present_file_loads_through_the_port", test_a6_present_file_loads_through_the_port()),
+    ("test_a6_absent_file_is_a_tool_error", test_a6_absent_file_is_a_tool_error()),
+    ("test_a6_the_ports_world_is_returned", test_a6_the_ports_world_is_returned()),
+    ("test_a9_unknown_name_lists_the_names_and_reads_nothing", test_a9_unknown_name_lists_the_names_and_reads_nothing()),
+    ("test_a9_an_edit_to_the_text_is_in_the_next_result", test_a9_an_edit_to_the_text_is_in_the_next_result()),
+    ("test_a9_a_broken_edit_is_a_tool_error_naming_the_rule", test_a9_a_broken_edit_is_a_tool_error_naming_the_rule()),
+    ("test_d8_a_skill_that_does_not_fit_is_a_tool_error", test_d8_a_skill_that_does_not_fit_is_a_tool_error()),
+    ("test_d2_with_a_refusal_every_call_returns_it", test_d2_with_a_refusal_every_call_returns_it()),
+    ("test_d7_unsandboxed_launch_with_another_workdir_does_not_load", test_d7_unsandboxed_launch_with_another_workdir_does_not_load())
+  ])
+}
+
+-- A copy of src/core/test/effectful_tests.ail's reporter: this package cannot
+-- import that module. Prints one line per failure and a count line, and exits 1
+-- when any test failed or when there was none to run.
+func report_effectful_tests(file: string, results: [(string, bool)]) -> () ! {IO} {
+  report_effectful_each(file, results, 0, 0)
+}
+
+func report_effectful_each(file: string, rs: [(string, bool)], passed: int, failed: int) -> () ! {IO} {
+  match rs {
+    [] => {
+      println("${file}: ${show(passed)} effectful tests passed, ${show(failed)} failed");
+      if failed == 0 && passed > 0 then () else exit(1)
+    },
+    (name, ok) :: rest =>
+      if ok then report_effectful_each(file, rest, passed + 1, failed)
+      else {
+        println("  FAIL ${file}: ${name}");
+        report_effectful_each(file, rest, passed, failed + 1)
+      }
+  }
+}

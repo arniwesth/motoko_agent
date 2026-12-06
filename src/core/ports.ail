@@ -99,6 +99,7 @@ import src/core/dst_fault_catalogue (
   -- WI-D1's provider half, read for the same reason and on the same line.
   provider_error_is_retryable, provider_fault_class_id
 )
+import src/core/test/effectful_tests (report_effectful_tests)
 
 export type ApprovalResolution = ApprovalAllowed | ApprovalDenied(string)
 
@@ -1333,7 +1334,6 @@ pure func test_park_request() -> ParkRequest {
 -- W3 gate 1: the id is echoed, `wait_id` is empty, the outcome is the named
 -- `HostError`, and no other arm.
 func test_wake_read_unbound_echoes_the_request_and_reports_host_error() -> bool ! {IO}
-  tests [((), true)]
   {
     let r = wake_read_unbound(empty_world_state(), test_park_request());
     r.request_id == "s-7.r0.3#park-2" && r.wait_id == ""
@@ -1343,7 +1343,6 @@ func test_wake_read_unbound_echoes_the_request_and_reports_host_error() -> bool 
 -- W3 gate 1: exactly one `advance`: the ordinal is +1, and `pending` keeps what
 -- it held and ends with exactly one new witness `{ ordinal + 1, WakeRead }`.
 func test_wake_read_unbound_advances_once_with_one_wake_read_witness() -> bool ! {IO}
-  tests [((), true)]
   {
     let world = { empty_world_state() | ordinal: 41, pending: [{ ordinal: 41, request_class: ModelStep }] };
     let r = wake_read_unbound(world, { test_park_request() | attempt: 3 });
@@ -1359,7 +1358,6 @@ func test_wake_read_unbound_advances_once_with_one_wake_read_witness() -> bool !
 -- The successor is the input world advanced, not a fresh one: every other field
 -- (here the approvals and wakes cursors) passes through untouched.
 func test_wake_read_unbound_leaves_the_cursors_alone() -> bool ! {IO}
-  tests [((), true)]
   {
     let world = { empty_world_state() | approvals: ["y"],
                   wakes: [{ request_id: "q", wait_id: "w", outcome: TimedOut }] };
@@ -1374,7 +1372,6 @@ func test_wake_read_unbound_leaves_the_cursors_alone() -> bool ! {IO}
 -- (Part 3) seeds the cursor and relies on this; if it ever fails, the fault is
 -- W4 Part 4's, not P4's.
 func test_recording_wake_records_the_reissued_request_once_as_ok() -> bool ! {IO}
-  tests [((), true)]
   {
     let world = { empty_world_state() |
                   wakes: [{ request_id: "p4.r1.0.p0", wait_id: "h1", outcome: Settled("the answer") }] };
@@ -3235,3 +3232,19 @@ pure func test_a_carrier_keeps_the_order_of_the_checks() -> bool
       && outcome_shape(scripted_tool_outcome(inv, t)) == "deadline:0 after 0"
       && outcome_shape(scripted_tool_outcome({ inv | process: None }, t)) == "failed:E42"
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {IO} {
+  report_effectful_tests("src/core/ports.ail", [
+    ("test_wake_read_unbound_echoes_the_request_and_reports_host_error", test_wake_read_unbound_echoes_the_request_and_reports_host_error()),
+    ("test_wake_read_unbound_advances_once_with_one_wake_read_witness", test_wake_read_unbound_advances_once_with_one_wake_read_witness()),
+    ("test_wake_read_unbound_leaves_the_cursors_alone", test_wake_read_unbound_leaves_the_cursors_alone()),
+    ("test_recording_wake_records_the_reissued_request_once_as_ok", test_recording_wake_records_the_reissued_request_once_as_ok())
+  ])
+}

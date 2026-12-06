@@ -14,6 +14,7 @@ import pkg/sunholo/motoko_ext_abi/types (
   PreStepDecision, PreStepOutcome, PassThrough, PassThroughObserved, Compacted, Msg, ToolCall
 )
 import pkg/sunholo/motoko_ext_compaction_ai/types (CompactionAiConfig)
+import std/io (println, exit)
 
 -- ABI 8.0 (031 ADR-001 D2): the Compactor's view is `AiCtx` (`ai_step` and the
 -- data), and the whole chain below takes it -- every helper here is reached
@@ -716,7 +717,6 @@ func test_bounded_fold_budget_caps_large_body() -> bool
   }
 
 func test_ai_drip_projected_relief_passthrough() -> bool ! {AI, IO, Trace}
-  tests [((), true)]
   {
     let msgs = repeated_pairs(2, "tiny");
     match compact_with_ai(test_ctx(1, 500, jo([])), msgs, test_cfg(false)).decision {
@@ -729,7 +729,7 @@ func test_ai_drip_projected_relief_passthrough() -> bool ! {AI, IO, Trace}
   }
 
 func test_ai_batch_compacts_many_old_messages() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let msgs = repeated_pairs(8, long_content());
     match compact_with_ai(test_ctx_stub(1, 250, jo([])), msgs, test_cfg(false)).decision {
       Compacted(out, note, _) =>
@@ -746,7 +746,7 @@ func test_ai_batch_compacts_many_old_messages() -> bool ! {AI, IO, Trace}
 -- a "[summarizer unavailable: ...]" placeholder in as if it were a real
 -- summary. Uses test_ctx (its ai_step fails, as the old no-op port did).
 func test_ai_summarizer_failure_degrades_to_passthrough() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let msgs = repeated_pairs(8, long_content());
     match compact_with_ai(test_ctx(1, 250, jo([])), msgs, test_cfg(false)).decision {
       PassThroughObserved("compaction_ai.summarizer_failed", _) => true,
@@ -757,7 +757,7 @@ func test_ai_summarizer_failure_degrades_to_passthrough() -> bool ! {AI, IO, Tra
   }
 
 func test_ai_no_foldable_prefix_observed() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let msgs = [user(long_content())];
     let cfg = { test_cfg(false) | keep_recent_tokens: 10000 };
     match compact_with_ai(test_ctx_stub(1, 10, jo([])), msgs, cfg).decision {
@@ -777,7 +777,7 @@ func test_ai_output_not_relieving_observed() -> bool
   }
 
 func test_ai_malformed_cache_recovers_with_fresh_fold() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let malformed = jo([kv("compaction_ai", jo([kv("summary", jnum(1.0))]))]);
     let msgs = repeated_pairs(8, long_content());
     match compact_with_ai(test_ctx_stub(1, 250, malformed), msgs, test_cfg(false)).decision {
@@ -787,7 +787,7 @@ func test_ai_malformed_cache_recovers_with_fresh_fold() -> bool ! {AI, IO, Trace
   }
 
 func test_ai_over_threshold_reuses_cache_without_passthrough() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let msgs = repeated_pairs(8, long_content());
     let cfg = test_cfg(true);
     match compact_with_ai(test_ctx_stub(10, 1000, jo([])), msgs, cfg).decision {
@@ -857,7 +857,7 @@ func summary_content(msgs: [Msg]) -> string {
 -- tail. It must not change the summary message, or every status call would
 -- cost a prompt-cache miss from the summary onward.
 func test_status_result_in_tail_leaves_summary_unchanged() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let msgs = repeated_pairs(8, long_content());
     -- The large tail budget keeps the second call on the cache-reuse path.
     let reuse_cfg = { test_cfg(true) | keep_recent_tokens: 100000 };
@@ -881,7 +881,7 @@ func test_status_result_in_tail_leaves_summary_unchanged() -> bool ! {AI, IO, Tr
 -- A status result inside the folded turns is the one the summarizer can lose,
 -- so the capsule still mirrors it.
 func test_status_result_in_folded_turns_is_mirrored() -> bool ! {AI, IO, Trace}
-  tests [((), true)]{
+  {
     let status = "{\"tool\":\"MotokoRuntimeStatus\",\"current_step\":3}";
     let msgs = [runtime_status_call_msg("status-old"), tool_result_msg("status-old", status)] ++ repeated_pairs(8, long_content());
     match compact_with_ai(test_ctx_stub(10, 1000, jo([])), msgs, test_cfg(true)).decision {
@@ -889,3 +889,45 @@ func test_status_result_in_folded_turns_is_mirrored() -> bool ! {AI, IO, Trace}
       _ => false
     }
   }
+
+-- ---------------------------------------------------------------------------
+-- Tests `ailang test` will not run. Each of the functions below was an inline
+-- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
+-- function with effects. Their effects are declared and never performed: they
+-- drive stub ports. `make effectful_tests` runs this entry with `--caps IO` only,
+-- so a test that does perform another effect fails. See
+-- src/core/test/effectful_tests.ail.
+export func run_effectful_tests() -> () ! {AI, IO, Trace} {
+  report_effectful_tests("packages/motoko-ext-compaction-ai/compaction_ai.ail", [
+    ("test_ai_drip_projected_relief_passthrough", test_ai_drip_projected_relief_passthrough()),
+    ("test_ai_batch_compacts_many_old_messages", test_ai_batch_compacts_many_old_messages()),
+    ("test_ai_summarizer_failure_degrades_to_passthrough", test_ai_summarizer_failure_degrades_to_passthrough()),
+    ("test_ai_no_foldable_prefix_observed", test_ai_no_foldable_prefix_observed()),
+    ("test_ai_malformed_cache_recovers_with_fresh_fold", test_ai_malformed_cache_recovers_with_fresh_fold()),
+    ("test_ai_over_threshold_reuses_cache_without_passthrough", test_ai_over_threshold_reuses_cache_without_passthrough()),
+    ("test_status_result_in_tail_leaves_summary_unchanged", test_status_result_in_tail_leaves_summary_unchanged()),
+    ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored())
+  ])
+}
+
+-- A copy of src/core/test/effectful_tests.ail's reporter: this package cannot
+-- import that module. Prints one line per failure and a count line, and exits 1
+-- when any test failed or when there was none to run.
+func report_effectful_tests(file: string, results: [(string, bool)]) -> () ! {IO} {
+  report_effectful_each(file, results, 0, 0)
+}
+
+func report_effectful_each(file: string, rs: [(string, bool)], passed: int, failed: int) -> () ! {IO} {
+  match rs {
+    [] => {
+      println("${file}: ${show(passed)} effectful tests passed, ${show(failed)} failed");
+      if failed == 0 && passed > 0 then () else exit(1)
+    },
+    (name, ok) :: rest =>
+      if ok then report_effectful_each(file, rest, passed + 1, failed)
+      else {
+        println("  FAIL ${file}: ${name}");
+        report_effectful_each(file, rest, passed, failed + 1)
+      }
+  }
+}

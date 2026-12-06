@@ -198,7 +198,7 @@ pr_respond:
 sync_packages:
 	@set -eu; \
 	if [ "$(CI)" = "1" ]; then \
-		version=$$(grep -E '^ailang\s*=' ailang.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1); \
+		version=$$(grep -E '^ailang\s*=' ailang.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n1); \
 		if [ -z "$$version" ]; then \
 			echo "Could not parse ailang floor from ailang.toml" >&2; \
 			exit 1; \
@@ -511,7 +511,7 @@ hook_guard:
 DST_JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 DST_LOG  ?= .ailang/dst-last.log
 
-DST_TARGETS := test_coverage declared_vs_performed terminal_trace smoke_parity \
+DST_TARGETS := test_coverage effectful_tests declared_vs_performed terminal_trace smoke_parity \
   profile_definition smoke_driver corpus_pr corpus_judge applied_twin strict_replay world_state \
   corpus_rotating driver_plus_compose driver_plus_herdr driver_only seeded_generator \
   event_vocabulary phase_c_l1 recorded_stream driver_plus_no_ops \
@@ -1618,6 +1618,13 @@ fault_catalogue:
 # WI-C3 flipped `StreamDelta.reaches_trace_today` without updating its pinned
 # literal. Two items reported "every target but two passes" over it. All six now
 # run as checked commands.
+#
+# phase_vocab.ail's contract on canonical_media_part becomes a property that
+# never runs: its parameter is std/ai's MediaPart, and AILANG derives generators
+# only for types declared in the same file. `ailang test` exits 1 on any skip, so
+# this target and terminal_trace run the suite through
+# scripts/ailang_test_named_skips.sh, which pins that one skip by name.
+PHASE_VOCAB_PINNED_SKIPS := canonical_media_part_property_1
 .PHONY: event_vocabulary
 event_vocabulary:
 	@set -eu; \
@@ -1641,7 +1648,7 @@ event_vocabulary:
 	fi; \
 	echo "  ✓ $$variants LedgerEvent variants == $$rows vocabulary rows == $$goldens golden-pinned variants"; \
 	ailang test src/core/dst_event_vocabulary.ail > /dev/null; echo "  ✓ src/core/dst_event_vocabulary.ail"; \
-	ailang test src/core/phase_vocab.ail > /dev/null && echo "  ✓ src/core/phase_vocab.ail (goldens)"
+	scripts/ailang_test_named_skips.sh src/core/phase_vocab.ail $(PHASE_VOCAB_PINNED_SKIPS)
 
 # D7's whole-execution invariant set (WI-A14 piece 1). Three checks, and the
 # structural ones exist for the reason every hand-written set in this project
@@ -2586,7 +2593,7 @@ terminal_trace:
 		echo "  ✓ all terminal returns route through c2_finalize"; \
 	fi; \
 	ailang test src/core/dst_result.ail > /dev/null; echo "  ✓ src/core/dst_result.ail"; \
-	ailang test src/core/phase_vocab.ail > /dev/null; echo "  ✓ src/core/phase_vocab.ail"; \
+	scripts/ailang_test_named_skips.sh src/core/phase_vocab.ail $(PHASE_VOCAB_PINNED_SKIPS); \
 	ailang test src/core/session.ail > /dev/null && echo "  ✓ src/core/session.ail"
 
 # Driver full-loop coverage (WI-A16). These seven smoke scripts exercise the v2
@@ -2623,10 +2630,17 @@ smoke_driver:
 		fi; \
 	done; \
 	if ailang test src/core/test/scripted_ports.ail > /dev/null 2>&1; then \
-		echo "  ✓ src/core/test/scripted_ports.ail (10 unit tests)"; \
+		echo "  ✓ src/core/test/scripted_ports.ail (inline unit tests)"; \
 	else \
 		echo "  ✗ src/core/test/scripted_ports.ail"; \
 		ailang test src/core/test/scripted_ports.ail 2>&1 | tail -15; \
+		fail=$$((fail + 1)); \
+	fi; \
+	if ailang run --caps IO --entry run_effectful_tests src/core/test/scripted_ports.ail < /dev/null > /dev/null 2>&1; then \
+		echo "  ✓ src/core/test/scripted_ports.ail (effectful unit tests, see effectful_tests)"; \
+	else \
+		echo "  ✗ src/core/test/scripted_ports.ail run_effectful_tests"; \
+		ailang run --caps IO --entry run_effectful_tests src/core/test/scripted_ports.ail < /dev/null 2>&1 | tail -15; \
 		fail=$$((fail + 1)); \
 	fi; \
 	echo "smoke_driver: $$fail failed"; \
@@ -2698,7 +2712,7 @@ verify_native_process_tree:
 	@printf '%s\n' '  native process-tree timeout containment'
 	@AILANG_BIN="$${AILANG_BIN:-ailang}"; \
 	version=$$("$$AILANG_BIN" --version 2>/dev/null | head -1); \
-	case "$$version" in *v0.54.14*|*v0.54.15*|*v0.54.16*|*v0.54.17*|*v0.54.18*|*v0.54.19*|*v0.55.*|*v0.56.*|*v0.57.*|*v0.58.*|*v0.59.*|*v0.6[0-9].*) ;; \
+	case "$$version" in *v0.54.14*|*v0.54.15*|*v0.54.16*|*v0.54.17*|*v0.54.18*|*v0.54.19*|*v0.55.*|*v0.56.*|*v0.57.*|*v0.58.*|*v0.59.*|*v0.6[0-9].*|*v[1-9].*) ;; \
 	*) echo "FAIL: native process-tree probe requires AILANG >=0.54.14, got $$version"; exit 1;; esac; \
 	env -u AILANG_FS_SANDBOX "$$AILANG_BIN" run --caps IO,FS,Process,Clock --process-timeout 1s --entry main scripts/verify_native_process_tree.ail; rc=$$?; \
 	dir=$$(mktemp -d); \
@@ -2966,9 +2980,15 @@ verify_skills_refusal:
 # `ailang test` exits 0 when every test was skipped). A file passes when it ran
 # at least one test and none failed or was skipped; a file that does not
 # compile prints no count line and fails here.
+#
+# The tests in a6b_test.ail and register.ail that declare effects are not inline
+# tests any more (AILANG v0.60.6 refuses those; see effectful_tests). They run
+# here too, through effectful_tests narrowed to this package.
 .PHONY: verify_skills_tests
 verify_skills_tests:
-	@fail=0; for f in skills.ail a6b_test.ail register.ail; do \
+	@fail=0; \
+	$(MAKE) --no-print-directory effectful_tests EFFECTFUL_TESTS_SCOPE=packages/motoko-ext-skills || fail=1; \
+	for f in skills.ail a6b_test.ail register.ail; do \
 		out=$$(ailang test --no-color packages/motoko-ext-skills/$$f 2>&1 < /dev/null); \
 		line=$$(printf '%s\n' "$$out" | grep -E '^[0-9]+ tests:' | tail -1); \
 		if printf '%s\n' "$$line" | grep -qE '^[1-9][0-9]* tests: [0-9]+ passed, 0 failed, 0 skipped'; then \
@@ -3407,8 +3427,15 @@ test: test_core
 # "no functions with contracts"; v0.47 says "N exported functions: N without
 # contracts" (a file with some contracts reads "N verified, M without contracts").
 # Reasons, not rejection codes: verify.go:340-349 strips codes from the human message.
+#
+#   bounded   AILANG v1.0 prints `VERIFIED (bounded: depth N) f` when the solver
+#             checked the contract with recursion (a recursive callee, or a
+#             recursive type such as Json) unrolled N levels. It found no
+#             counterexample that deep; that is not a proof, and the verifier says
+#             so ("absent recursion depth is not an inductive proof"). Counted apart
+#             from proven, and does not fail. `VERIFIED (inductive: ...)` is a proof.
 verify_core:
-	@proven=0; unstated=0; blocked=0; fail=0; bare=0; \
+	@proven=0; bounded=0; unstated=0; blocked=0; fail=0; bare=0; \
 	for f in src/core/*.ail; do \
 		case "$$f" in *_test.ail) continue ;; esac; \
 		out="$$(ailang verify "$$f" 2>&1)"; \
@@ -3432,24 +3459,26 @@ verify_core:
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
-		v="$$(echo "$$out" | grep -c 'VERIFIED')"; \
+		bd="$$(echo "$$out" | grep -c 'VERIFIED (bounded')"; \
+		v="$$(echo "$$out" | grep 'VERIFIED' | grep -vc 'VERIFIED (bounded')"; \
 		u="$$(echo "$$out" | grep 'Reason:' | grep -c 'no ensures clause')"; \
 		b="$$(echo "$$out" | grep -c 'Reason:')"; b=$$((b - u)); \
-		if [ $$v -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
+		if [ $$v -eq 0 ] && [ $$bd -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
 			echo "  ? $$f (contracts present but no verdict parsed -- gate cannot classify)"; \
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
 		desc=""; \
 		[ $$v -gt 0 ] && desc="$$v proven"; \
+		[ $$bd -gt 0 ] && desc="$${desc:+$$desc, }$$bd bounded"; \
 		[ $$u -gt 0 ] && desc="$${desc:+$$desc, }$$u unstated"; \
 		[ $$b -gt 0 ] && desc="$${desc:+$$desc, }$$b blocked"; \
 		if [ $$u -gt 0 ]; then mark="!"; elif [ $$b -gt 0 ]; then mark="~"; else mark="✓"; fi; \
 		echo "  $$mark $$f ($$desc)"; \
 		echo "$$out" | awk '/SKIPPED/ { name = $$3 } /Reason:/ { sub(/^ *Reason: */, ""); print "      " name ": " $$0 }'; \
-		proven=$$((proven + v)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
+		proven=$$((proven + v)); bounded=$$((bounded + bd)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
 	done; \
-	echo "verify_core: $$proven contracts proven, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
+	echo "verify_core: $$proven contracts proven, $$bounded bounded, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
 	if [ -f tools/verify_classify/contracts.register ]; then \
 		sed -n 's/^# totals: /verify_core: pinned classification -- /p' tools/verify_classify/contracts.register; \
 		echo "  proven counts contracts; only 'substantive' constrains a body (ADR-001 §1)."; \
@@ -3524,7 +3553,7 @@ verify_mutations:
 	@./scripts/verify_contract_mutations.sh
 
 verify_ext:
-	@proven=0; unstated=0; blocked=0; fail=0; bare=0; \
+	@proven=0; bounded=0; unstated=0; blocked=0; fail=0; bare=0; \
 	for f in $$(find src/core/ext -name "*.ail" ! -name "*_test.ail"); do \
 		out="$$(ailang verify "$$f" 2>&1)"; \
 		rc=$$?; \
@@ -3547,24 +3576,26 @@ verify_ext:
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
-		v="$$(echo "$$out" | grep -c 'VERIFIED')"; \
+		bd="$$(echo "$$out" | grep -c 'VERIFIED (bounded')"; \
+		v="$$(echo "$$out" | grep 'VERIFIED' | grep -vc 'VERIFIED (bounded')"; \
 		u="$$(echo "$$out" | grep 'Reason:' | grep -c 'no ensures clause')"; \
 		b="$$(echo "$$out" | grep -c 'Reason:')"; b=$$((b - u)); \
-		if [ $$v -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
+		if [ $$v -eq 0 ] && [ $$bd -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
 			echo "  ? $$f (contracts present but no verdict parsed -- gate cannot classify)"; \
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
 		desc=""; \
 		[ $$v -gt 0 ] && desc="$$v proven"; \
+		[ $$bd -gt 0 ] && desc="$${desc:+$$desc, }$$bd bounded"; \
 		[ $$u -gt 0 ] && desc="$${desc:+$$desc, }$$u unstated"; \
 		[ $$b -gt 0 ] && desc="$${desc:+$$desc, }$$b blocked"; \
 		if [ $$u -gt 0 ]; then mark="!"; elif [ $$b -gt 0 ]; then mark="~"; else mark="✓"; fi; \
 		echo "  $$mark $$f ($$desc)"; \
 		echo "$$out" | awk '/SKIPPED/ { name = $$3 } /Reason:/ { sub(/^ *Reason: */, ""); print "      " name ": " $$0 }'; \
-		proven=$$((proven + v)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
+		proven=$$((proven + v)); bounded=$$((bounded + bd)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
 	done; \
-	echo "verify_ext: $$proven contracts proven, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
+	echo "verify_ext: $$proven contracts proven, $$bounded bounded, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
 	if [ "$$unstated" -ne 0 ]; then \
 		echo "verify_ext: FAIL -- $$unstated contract(s) declare requires with no ensures."; \
 		echo "  An incomplete annotation reads as specified and is checked by nothing."; \
@@ -3878,6 +3909,56 @@ test_coverage:
 
 test_coverage_selftest:
 	@python3 tools/test_coverage/derive.py --self-test
+
+# ---------------------------------------------------------------------------
+# effectful_tests -- the inline tests `ailang test` no longer runs.
+#
+# Since AILANG v0.60.6 `ailang test` refuses an inline `tests [...]` on a
+# function whose effect row is not empty, and it takes no --caps:
+#
+#   cannot test 'f': it has effects [IO] (inline tests run without
+#   capabilities; only pure functions can be tested inline)
+#
+# 69 tests in ten files were in that state. They declare effects that their stub
+# ports never perform, which is why they passed until then. Each of those files
+# now exports `run_effectful_tests`, which calls them and exits 1 when one fails
+# or when it has none to run (src/core/test/effectful_tests.ail).
+#
+# DISCOVERED, NOT LISTED, for test_coverage's reason: every .ail file under src/
+# and packages/ that exports the entry is run, tracked or not yet added. A new
+# effectful inline test is red in test_coverage ("cannot test"); moving it into
+# its file's runner brings it here with no edit to this target.
+#
+# --caps IO ONLY, so the tests keep the property they had: a test that really
+# performs an effect other than IO fails with "requires capability" instead of
+# passing. AILANG's note about the ungranted rows is expected and filtered.
+#
+# Each file's COUNT line is read as well as its exit status, and it must name at
+# least one passing test. EFFECTFUL_TESTS_SCOPE narrows the walk to one
+# directory; verify_skills_tests uses it for the skills package.
+# ---------------------------------------------------------------------------
+EFFECTFUL_TESTS_SCOPE ?= src packages
+.PHONY: effectful_tests
+effectful_tests:
+	@fail=0; \
+	files=$$(git ls-files -co --exclude-standard $(addsuffix /*.ail,$(EFFECTFUL_TESTS_SCOPE)) \
+	         | xargs -r grep -l '^export func run_effectful_tests()' | sort); \
+	if [ -z "$$files" ]; then \
+		echo "effectful_tests: no .ail file under $(EFFECTFUL_TESTS_SCOPE) exports run_effectful_tests"; \
+		exit 1; \
+	fi; \
+	for f in $$files; do \
+		out=$$(ailang run --caps IO --entry run_effectful_tests "$$f" < /dev/null 2>&1); rc=$$?; \
+		line=$$(printf '%s\n' "$$out" | grep -E '^[^ ].*: [0-9]+ effectful tests passed, [0-9]+ failed$$' | tail -1); \
+		if [ $$rc -eq 0 ] && printf '%s\n' "$$line" | grep -qE ': [1-9][0-9]* effectful tests passed, 0 failed$$'; then \
+			echo "  ✓ $$line"; \
+		else \
+			echo "  ✗ $$f (exit $$rc): $${line:-no count line}"; \
+			printf '%s\n' "$$out" | grep -vE '^Note: entrypoint ' | cut -c1-400 | tail -20; \
+			fail=1; \
+		fi; \
+	done; \
+	[ $$fail -eq 0 ] || { echo "effectful_tests: failures above"; exit 1; }
 
 # ---------------------------------------------------------------------------
 # agent_confined — the boundary checks for .devcontainer/agent_sandbox/

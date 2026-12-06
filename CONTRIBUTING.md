@@ -155,7 +155,7 @@ probes and pins it in `tools/verify_classify/contracts.register`:
 | `substantive` | falsifiable on the function's precondition domain, and admits results the body would not produce. **The only class that counts.** |
 | `tautology` | holds for every result allowed by the original `requires`. Permitted, registered, never counted. |
 | `spec-equals-body` | admits only the body's answer. A regression test, not evidence — and a standing invitation to look for the weaker property. |
-| `unclassified` | a probe was outside the SMT fragment, so the solver could not decide. |
+| `unclassified` | the solver could not decide a probe: it was outside the SMT fragment, it was inconclusive, or it held only to a bounded recursion depth (`VERIFIED (bounded: depth N)`, which is not a proof). Also when the result type has no `Eq`, so the second probe (`result == <body>`) cannot be written. |
 
 `make verify_classify_check` fails if the tree and the register disagree in either
 direction, including a class edited by hand while the solver computes something else.
