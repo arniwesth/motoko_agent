@@ -72,6 +72,9 @@ import src/core/phase_vocab (
   RunSummary,
   DoneEvent,
   ErrorEvent,
+  -- The retry wait's rows — see `assert_retry_wait_class`.
+  StreamErrorRetry,
+  WorldRequest,
   LedgerTrace,
   -- 034 PLAN-001 W0.5's fault-disclosure witness — see `fault_disclosure_witness`.
   tool_result_message
@@ -137,7 +140,7 @@ import pkg/sunholo/motoko_ext_abi/types (PreStepOutcome, ToolHandleOutcome, Resp
   ToolSchema
 )
 import src/core/test/ext_fixture (fixture_hooks, FixtureHooks)
-import src/core/ports (RequestWitness, ToolExec, ModelStep, context_reader_of)
+import src/core/ports (RequestWitness, ToolExec, ModelStep, ClockRead, context_reader_of)
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
@@ -904,6 +907,138 @@ func offer_swap_detected(w: WorldState) -> bool ! {AI, Clock, Env, FS, IO, Proce
     && strict_replay_ok(none, recorded_offer_log(w, NoTools))
 }
 
+-- THE RETRY WAIT: `Ports.clock_sleep`, the clock class's second request, and
+-- the pause `c2_loop`'s retry arm takes before it retries a failed model stream
+-- (`recovery.stream_retry_delay_ms`: one second, doubling, capped).
+--
+-- Every row reads `duration_ms` off the returned trace, the difference of two
+-- driver clock reads, so a wait is visible only if it went through the world's
+-- clock. The comparisons are against a run of the SAME script without the
+-- failures, and each is a band a full wait wide rather than an exact figure, so
+-- the rows do not pin the tick.
+--
+-- One row per mutant (restore by file copy, S17):
+--   waits      RED when the retry arm stops calling `clock_sleep`: a run that
+--              failed once takes no longer than one that did not. This is the
+--              retry storm the wait exists to stop.
+--   grows      RED when the arm does not carry `stream_retries + 1` into its
+--              successor: the second wait is the first one again, and two
+--              failures cost 2,000 ms instead of 3,000.
+--   resets     RED when the `tool_calls` literal, the one a good tool step
+--              takes, carries `st.stream_retries` instead of 0: a failure after
+--              a good step then waits as the second in a row.
+--   witnessed  RED when the arm does not `advance` the wait's successor: no
+--              `clock_read` request is witnessed for it. (A witness dropped
+--              while the advance is kept is `driver_leaf_inventory`'s mutant,
+--              not this row's: the next witness would drain it.)
+--   retried    the control for the other four: the failures were served as
+--              retries and the run still reached its answer, so the bands above
+--              are measuring waits and not a run that stopped early.
+--
+-- THE LIMIT, `agent.max_retries`: that many retries in a row and no more. These
+-- runs take `default_stream_retry()`, three, so the rows state the default as
+-- well as the rule. A profile's own values reach the loop only through the live
+-- launcher (`rpc.run_with_config`), which a deterministic run never enters.
+--   allows     RED when the limit is one too strict (`stream_retries + 1 <`):
+--              the third failure in a row ends a run that should retry it.
+--   stops      RED when the retry arm loses its `stream_retries < max_retries`
+--              conjunct: the fourth failure is retried, the run reaches the
+--              answer it should never ask for, and a provider that stays down
+--              holds the run until the step budget is gone.
+--   says       RED when the terminal arm reports the provider's message alone:
+--              a run that ended on the limit reads like one whose first call
+--              failed.
+pure func retries_in(records: [LedgerRecord]) -> int {
+  match records {
+    [] => 0,
+    r :: rest => (match r { WireRecord(StreamErrorRetry(_)) => 1, _ => 0 }) + retries_in(rest)
+  }
+}
+
+pure func clock_requests_in(records: [LedgerRecord]) -> int {
+  match records {
+    [] => 0,
+    r :: rest =>
+      (match r {
+         WireRecord(WorldRequest(i)) => if i.request_class == request_class_id(ClockRead) then 1 else 0,
+         _ => 0
+       }) + clock_requests_in(rest)
+  }
+}
+
+pure func error_from_trace(records: [LedgerRecord]) -> string {
+  match records {
+    [] => "",
+    r :: rest =>
+      match r {
+        WireRecord(RunSummary(i)) => i.error,
+        _ => error_from_trace(rest)
+      }
+  }
+}
+
+func rate_limited() -> ScriptedStep {
+  { prose_step("") | error_code: "E_PROVIDER_RATE_LIMIT", error_message: "probe: rate limited" }
+}
+
+func assert_retry_wait_class() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  let rt = rt_with(passthrough_pre_step, "probe_retry_wait");
+  let clean = run_with(rt, 12, [prose_step("done")]);
+  let once = run_with(rt, 12, [rate_limited(), prose_step("done")]);
+  let twice = run_with(rt, 12, [rate_limited(), rate_limited(), prose_step("done")]);
+  let stepped = run_with(rt, 12, [step_named("r0"), prose_step("done")]);
+  let split = run_with(rt, 12, [rate_limited(), step_named("r0"), rate_limited(), prose_step("done")]);
+  let d = \t. match duration_from_trace(t.trace.records) { Some(ms) => ms, None => -1 };
+  let d_clean = d(clean);
+  let d_once = d(once);
+  let d_twice = d(twice);
+  let d_stepped = d(stepped);
+  let d_split = d(split);
+  let _ = println("retry wait: duration_ms clean=${show(d_clean)} once=${show(d_once)} twice=${show(d_twice)} stepped=${show(d_stepped)} split=${show(d_split)}");
+  let ok_retried = check("retry wait: both failures were retried and the run still reached its answer",
+                         retries_in(twice.trace.records) == 2
+                           && eq_list(served_from_trace(twice.trace.records), ["done"])
+                           && retries_in(clean.trace.records) == 0 && d_clean >= 0,
+                         "retries=${show(retries_in(twice.trace.records))} served=[${join(served_from_trace(twice.trace.records))}]");
+  let ok_waits = check("retry wait: one failure costs the first wait, on the world's clock",
+                       d_once - d_clean >= 1000 && d_once - d_clean < 2000,
+                       "one failure added ${show(d_once - d_clean)}ms, expected 1000..1999 — 0 is a retry sent at once");
+  let ok_grows = check("retry wait: the second failure in a row waits twice as long",
+                       d_twice - d_clean >= 3000 && d_twice - d_clean < 4000,
+                       "two failures added ${show(d_twice - d_clean)}ms, expected 3000..3999 — 2000 is the first wait twice");
+  let ok_resets = check("retry wait: a model answer between two failures starts the waits over",
+                        d_split - d_stepped >= 2000 && d_split - d_stepped < 3000,
+                        "two failures either side of a good step added ${show(d_split - d_stepped)}ms, expected 2000..2999 — 3000 is a count that was never reset");
+  let ok_witnessed = check("retry wait: each wait is a witnessed clock request",
+                           clock_requests_in(twice.trace.records) - clock_requests_in(clean.trace.records) == 2,
+                           "clock requests: ${show(clock_requests_in(clean.trace.records))} clean, ${show(clock_requests_in(twice.trace.records))} with two failures");
+  -- the limit: three failures in a row are all retried, a fourth is not.
+  let at_limit = run_with(rt, 12, [rate_limited(), rate_limited(), rate_limited(), prose_step("done")]);
+  let past_limit = run_with(rt, 12, [rate_limited(), rate_limited(), rate_limited(), rate_limited(), prose_step("done")]);
+  let d_at = d(at_limit);
+  let d_past = d(past_limit);
+  let err_past = error_from_trace(past_limit.trace.records);
+  let _ = println("retry limit: duration_ms at_limit=${show(d_at)} past_limit=${show(d_past)} error=\"${err_past}\"");
+  let ok_allows = check("retry limit: the third failure in a row is still retried",
+                        retries_in(at_limit.trace.records) == 3
+                          && eq_list(served_from_trace(at_limit.trace.records), ["done"])
+                          && d_at - d_clean >= 7000 && d_at - d_clean < 8000,
+                        "retries=${show(retries_in(at_limit.trace.records))} served=[${join(served_from_trace(at_limit.trace.records))}] added ${show(d_at - d_clean)}ms, expected 3 retries, the answer, and 7000..7999");
+  let ok_stops = check("retry limit: the fourth failure in a row ends the run",
+                       retries_in(past_limit.trace.records) == 3
+                         && eq_list(served_from_trace(past_limit.trace.records), [])
+                         && d_past - d_clean >= 7000 && d_past - d_clean < 8000,
+                       "retries=${show(retries_in(past_limit.trace.records))} served=[${join(served_from_trace(past_limit.trace.records))}] added ${show(d_past - d_clean)}ms, expected 3 retries, no answer, and 7000..7999");
+  let ok_says = check("retry limit: the run's error names the limit, and only then",
+                      contains(err_past, "probe: rate limited")
+                        && contains(err_past, "gave up after 3 retries in a row")
+                        && contains(err_past, "agent.max_retries")
+                        && (match past_limit.result { Err(e) => e.message == err_past, Ok(_) => false })
+                        && error_from_trace(at_limit.trace.records) == "",
+                      "error=\"${err_past}\"; a run inside the limit ended with \"${error_from_trace(at_limit.trace.records)}\"");
+  ok_retried && ok_waits && ok_grows && ok_resets && ok_witnessed && ok_allows && ok_stops && ok_says
+}
+
 export func main() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
   let _ = println("world_state_probe: WI-A12 advancement + trace completeness");
 
@@ -1173,6 +1308,9 @@ export func main() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Str
   -- tool offer: #263, through the real bridge and the driver's dispatch.
   let ok_offer = assert_tool_offer_class();
 
+  -- retry wait: the clock class's second request, through the real retry arm.
+  let ok_retry_wait = assert_retry_wait_class();
+
   -- determinism: same world twice.
   let again = run_with(rt_with(passthrough_pre_step, "probe_advance"), 12, script());
   let ok_det = assert_deterministic("repeat", advance, again);
@@ -1180,7 +1318,7 @@ export func main() -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Str
   if ok_advance && ok_fold && ok_ex_cursor && ok_ex_outcome && ok_ex_decision && ok_ex_summary
      && ok_appr && ok_appr_det && ok_env && ok_env_ctl && ok_files && ok_files_ctl && ok_write && ok_dir
      && ok_sp_reached && ok_sp_thread && ok_sp_ctl && ok_ex_reached && ok_ex_thread && ok_ex_ctl
-     && ok_tool_ok && ok_tool_err && ok_tool_corr && ok_tool_dl && ok_det && ok_ordinal && ok_offer then
+     && ok_tool_ok && ok_tool_err && ok_tool_corr && ok_tool_dl && ok_det && ok_ordinal && ok_offer && ok_retry_wait then
     println("world_state_probe PASS")
   else {
     let _ = println("world_state_probe FAIL");

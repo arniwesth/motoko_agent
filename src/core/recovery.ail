@@ -24,6 +24,77 @@ export pure func should_retry_stream_error(retryable: bool, retry_enabled: bool,
     && remaining_step_budget > 1
 }
 
+-- How long to wait before retrying a failed model stream, given how many
+-- retries in a row have already been made without the provider answering
+-- (0 before the first retry), and the profile's first wait and longest wait
+-- (`agent.retry_base_ms`, `agent.retry_cap_ms`).
+--
+-- A retry sent at once repeats the request into the condition that just refused
+-- it. Measured against an endpoint that kept failing: 1,000 retries in four
+-- seconds, each one using a step, so a rate-limited minute spends a whole step
+-- budget on nothing. The wait starts at the base, doubles with each failure in
+-- a row, and stops growing at the cap. How many times the loop retries at all
+-- is not decided here: that is `agent.max_retries`, read in `session.c2_loop`.
+--
+-- A table rather than `base * 2^n`: a recursive power is outside the solver's
+-- fragment. Ten doublings is where it stops, which is past any cap a base of
+-- more than a few milliseconds can reach.
+--
+-- Both values come from a profile, so neither is trusted. A base or a cap of
+-- zero or less means no wait, and neither counts for more than an hour, which
+-- also keeps the multiplication inside 64 bits for any input.
+--
+-- The contract fences the ways this could stop doing its job, and none of them
+-- restates the table: the wait is never negative and never over the hour, it
+-- is never past the cap, it is never short of the base when the cap allows the
+-- base, and a failure that follows a failure waits at least twice the base
+-- when the cap allows that. Changing a row inside those bounds still verifies.
+export pure func stream_retry_delay_ms(prior_retries: int, base_ms: int, cap_ms: int) -> int
+  ensures { result >= 0 && result <= 3600000
+            && (cap_ms > 0 || result == 0)
+            && (cap_ms <= 0 || result <= cap_ms)
+            && (base_ms <= 0 || base_ms > cap_ms || base_ms > 3600000 || result >= base_ms)
+            && (prior_retries < 1 || base_ms <= 0 || base_ms > 1800000 || 2 * base_ms > cap_ms || result >= 2 * base_ms) }
+  {
+  let base = if base_ms <= 0 then 0 else if base_ms > 3600000 then 3600000 else base_ms;
+  let cap = if cap_ms <= 0 then 0 else if cap_ms > 3600000 then 3600000 else cap_ms;
+  let factor =
+    if prior_retries <= 0 then 1
+    else if prior_retries == 1 then 2
+    else if prior_retries == 2 then 4
+    else if prior_retries == 3 then 8
+    else if prior_retries == 4 then 16
+    else if prior_retries == 5 then 32
+    else if prior_retries == 6 then 64
+    else if prior_retries == 7 then 128
+    else if prior_retries == 8 then 256
+    else if prior_retries == 9 then 512
+    else 1024;
+  let grown = base * factor;
+  if grown > cap then cap else grown
+}
+
+pure func test_stream_retry_delay() -> bool
+  tests [((), true)]
+  {
+    -- the profile defaults: one second, doubling, thirty at most
+    stream_retry_delay_ms(0, 1000, 30000) == 1000
+      && stream_retry_delay_ms(-3, 1000, 30000) == 1000
+      && stream_retry_delay_ms(1, 1000, 30000) == 2000
+      && stream_retry_delay_ms(4, 1000, 30000) == 16000
+      && stream_retry_delay_ms(5, 1000, 30000) == 30000
+      && stream_retry_delay_ms(5000, 1000, 30000) == 30000
+      -- a profile's own values
+      && stream_retry_delay_ms(0, 250, 2000) == 250
+      && stream_retry_delay_ms(3, 250, 2000) == 2000
+      && stream_retry_delay_ms(2, 100, 50) == 50
+      -- nothing to wait for, and nothing a profile can break
+      && stream_retry_delay_ms(2, 0, 30000) == 0
+      && stream_retry_delay_ms(2, 1000, -5) == 0
+      && stream_retry_delay_ms(40, 1, 30000) == 1024
+      && stream_retry_delay_ms(9, 9000000000000000000, 9000000000000000000) == 3600000
+  }
+
 pure func test_stream_retry_policy() -> bool
   tests [((), true)]
   {

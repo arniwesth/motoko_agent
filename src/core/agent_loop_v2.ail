@@ -10,6 +10,7 @@ import std/ai (Message, AIError)
 import std/result (Result)
 import src/core/config (CostRates)
 import src/core/types (Msg)
+import src/core/phase_vocab (StreamRetry)
 import src/core/test/stub_step (StepProvider, Scripted)
 import src/core/ports (ScriptedStep)
 import pkg/sunholo/motoko_ext_abi/types (BudgetPlan, ExtRuntime)
@@ -84,9 +85,10 @@ export func run_v2_with_conversation(
   cost_rates: CostRates,
   provider: StepProvider,
   profile: string,
-  resume_count: int
+  resume_count: int,
+  stream_retry: StreamRetry
 ) -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
-  Session.run_v2_with_conversation(rt, task, env_url, budget, model, initial_msgs, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, profile, resume_count)
+  Session.run_v2_with_conversation(rt, task, env_url, budget, model, initial_msgs, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, profile, resume_count, stream_retry)
 }
 
 export func run_v2_with_stub(
@@ -137,7 +139,8 @@ export func run_v2_resume_with_conversation(
   cost_rates: CostRates,
   provider: StepProvider,
   profile: string,
-  resume_count: int
+  resume_count: int,
+  stream_retry: StreamRetry
 ) -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
-  Session.run_v2_resume_with_conversation(rt, env_url, budget, plan, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, profile, resume_count)
+  Session.run_v2_resume_with_conversation(rt, env_url, budget, plan, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, profile, resume_count, stream_retry)
 }

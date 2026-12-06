@@ -1008,6 +1008,16 @@ export type Ports = {
   -- capability only when a read is PERFORMED, so the deterministic adapter
   -- never triggering it is precisely what the poison pair measures.
   clock_now: (WorldState) -> ClockReading ! {Clock},
+  -- The clock class's second request: wait `ms`, then read. The driver's one
+  -- use is the pause before a retried model stream (`recovery.ail`,
+  -- `stream_retry_delay_ms`). It is a port rather than an ambient `sleep` for
+  -- ADR-001's reason for virtualizing time at all: a wait that only the real
+  -- clock performs is a backoff trajectory no deterministic run can reach. The
+  -- live adapter sleeps; `virtual_sleep` moves `clock_ms` and waits for nothing.
+  --
+  -- It returns a `ClockReading`, the time AFTER the wait, so the two clock
+  -- requests have one result shape and one successor to thread.
+  clock_sleep: (WorldState, int) -> ClockReading ! {Clock},
   -- WI-A12's env class. State-threaded like the rest.
   env_get: (WorldState, string, string) -> EnvRead ! {Env},
   -- WI-D3's filesystem class. State-threaded like the rest, and NARROW by
@@ -1409,6 +1419,19 @@ func test_recording_wake_records_the_reissued_request_once_as_ok() -> bool ! {IO
 -- the row cannot simply be narrowed here.
 export func virtual_clock(state: WorldState) -> ClockReading ! {Clock} {
   { now_ms: state.clock_ms, next_state: { state | clock_ms: state.clock_ms + 1 } }
+}
+
+-- The deterministic wait: the world's clock moves by `ms` and nothing waits.
+--
+-- It WRAPS `virtual_clock` for the reason above: the read that follows the wait
+-- is the same read, tick included, so there is still one copy of "read the
+-- field, add one". A wait of zero or less moves nothing and is then exactly a
+-- clock read, which is what the live adapter does with it too.
+--
+-- `! {Clock}` with no clock effect performed, as `virtual_clock` declares it and
+-- for the same two reasons.
+export func virtual_sleep(state: WorldState, ms: int) -> ClockReading ! {Clock} {
+  virtual_clock({ state | clock_ms: state.clock_ms + (if ms > 0 then ms else 0) })
 }
 
 -- The deterministic environment: serve the world's map, fall back to the
@@ -1991,6 +2014,26 @@ export func recording_clock(state: WorldState) -> ClockReading ! {Clock} {
       reading.next_state,
       ClockAdvanceIdentity,
       "clock_now at=${state.clock_ms}",
+      -1,
+      { advance_ms: advanced, chunks: [], payload: "${reading.now_ms}", status: OutcomeOk, fault_class_id: "" }
+    )
+  }
+}
+
+-- The recording wait. `recording_clock`'s shape over `virtual_sleep`: one
+-- `ClockAdvanceIdentity` interaction whose `advance_ms` is read back from the
+-- successor, so the log states how far the wait moved the clock rather than how
+-- far it was asked to. The projection carries the request, `ms`, because that
+-- is what the driver decided and what a replay has to ask for again.
+export func recording_sleep(state: WorldState, ms: int) -> ClockReading ! {Clock} {
+  let reading = virtual_sleep(state, ms);
+  let advanced = reading.next_state.clock_ms - state.clock_ms;
+  {
+    now_ms: reading.now_ms,
+    next_state: record_interaction(
+      reading.next_state,
+      ClockAdvanceIdentity,
+      "clock_sleep ms=${ms} at=${state.clock_ms}",
       -1,
       { advance_ms: advanced, chunks: [], payload: "${reading.now_ms}", status: OutcomeOk, fault_class_id: "" }
     )
@@ -3122,6 +3165,7 @@ export func ports_shape_probe(
     -- as W3's binding did.
     wake_read: scripted_wake,
     clock_now: virtual_clock,
+    clock_sleep: virtual_sleep,
     env_get: scripted_env,
     file_read: scripted_file,
     file_write: scripted_file_write,

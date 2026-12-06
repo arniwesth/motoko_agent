@@ -128,7 +128,7 @@ import src/core/phase_vocab (
   ContextLimitResolved, context_limit_source_json, WorldRequest,
   ErrorEvent,
   StepState, WaitDescriptor, wait_descriptors_json,
-  StepPolicy,
+  StepPolicy, StreamRetry, default_stream_retry,
   StepDecision,
   PhaseResult,
   ApprovalRequest,
@@ -191,7 +191,7 @@ import src/core/test/stub_step (StepProvider, dispatch_step, LiveAI, Scripted, S
 import src/core/step_machine (decide)
 import src/core/model_phase (phase_from_result)
 import src/core/hook_phase (stage_record)
-import src/core/recovery (should_retry_stream_error)
+import src/core/recovery (should_retry_stream_error, stream_retry_delay_ms)
 import src/core/tool_phase (resolve_approval, execute_allowed_tool_call, dispatch_tool_entries_with_builtin, ToolDispatchDone, ToolDispatchPending)
 import src/core/ports (ParkRequest, WakeInput, WakeOutcome, wake_outcome_id, wake_outcome_detail, wake_outcome_of, Settled, Lost, OperatorInput, TimedOut, HostError, Aborted, ScriptedStep, ApprovalAllowed, ApprovalDenied, Ports, PortedProvider, WorldState, empty_world_state, context_reader_of, PathKind, PathMissing, PathFile, PathDir, EnvRead, ClockRead, ToolExec, RequestWitness, ToolFailed, NoTools) import src/core/world_ordinal (advance, request_class_id) -- PLAN-001 P2 Part 1: the request classes and their one writer, joined onto this line so the five clock anchors do not move. WI-D18: PathKind crosses the ABI boundary in `ext_ports_of` and the translation is an exhaustive match, not a string. 031 P1.1: `ToolFailed` imported BY NAME -- ABI 8.0's `ObservedToolOutcome` declares a `ToolFailed` too, and on v0.33.0 an unimported constructor resolves to the EARLIEST import's (the ABI's, line 48); a named import binds ports' (evidence/P1.1/ctor_collision/)
 
@@ -584,7 +584,7 @@ type C2LoopState = {
   -- Both start at `initial_park_ordinal(false)` / 0 in every constructor,
   -- `c2_state_from_continuation` included. `StepState` gains neither.
   park_ordinal: int,
-  park_attempt: int
+  park_attempt: int, stream_retries: int -- `stream_retries`: how many model calls in a row have failed and been retried. It is what `recovery.stream_retry_delay_ms` turns into the pause before the next retry. The retry arm adds one, the four literals that follow a model ANSWER set 0, every other literal carries it, and a resumed run starts at 0 (`c2_resume_reset`). On this line so that nothing below it moves (S18).
 }
 
 -- PLAN-002 §8.4 (R9). THE ONE PLACE A RUN'S FIRST PARK ORDINAL IS DECIDED. A
@@ -1005,7 +1005,7 @@ func c2_initial_state_with_counts(history: [Message], provider: PortedProvider, 
     history_digest: c2_seed_digest(history),
     open_waits: [],
     park_ordinal: initial_park_ordinal(false),
-    park_attempt: 0
+    park_attempt: 0, stream_retries: 0
   }
 }
 
@@ -2143,7 +2143,7 @@ func session_policy_init(ports: Ports, world: WorldState, model: string, step_bu
         step_budget: budget_steps,
         max_cost_millicents: max_cost_millicents,
         cost_metered: cost_rates.input_per_1m_millicents > 0,
-        retry_stream_errors: retry_stream_errors,
+        retry_stream_errors: retry_stream_errors, stream_retry: default_stream_retry(), -- the default; the live launcher replaces it with the profile's (`run_v2_with_conversation`)
         require_system_prompt: not headless,
         model: model,
         provider_base_url: provider_base_url,
@@ -2174,7 +2174,7 @@ func session_policy_with_model(ports: Ports, world: WorldState, policy: SessionP
       step_budget: policy.step.step_budget,
       max_cost_millicents: policy.step.max_cost_millicents,
       cost_metered: policy.step.cost_metered,
-      retry_stream_errors: policy.step.retry_stream_errors,
+      retry_stream_errors: policy.step.retry_stream_errors, stream_retry: policy.step.stream_retry,
       require_system_prompt: policy.step.require_system_prompt,
       model: model,
       provider_base_url: policy.step.provider_base_url,
@@ -2313,7 +2313,7 @@ type C2ResumeReset = {
   -- projection below pins it.
   open_waits: [WaitDescriptor],
   park_ordinal: int,
-  park_attempt: int
+  park_attempt: int, stream_retries: int
 }
 
 pure func c2_resume_reset() -> C2ResumeReset {
@@ -2333,7 +2333,7 @@ pure func c2_resume_reset() -> C2ResumeReset {
     emissions: [],
     open_waits: [],
     park_ordinal: initial_park_ordinal(false),
-    park_attempt: 0
+    park_attempt: 0, stream_retries: 0
   }
 }
 
@@ -2416,7 +2416,7 @@ pure func c2_state_from_continuation(c: Continuation, provider: PortedProvider, 
     -- park. The park counters reset with the waits.
     open_waits: reset.open_waits,
     park_ordinal: reset.park_ordinal,
-    park_attempt: reset.park_attempt
+    park_attempt: reset.park_attempt, stream_retries: reset.stream_retries
   }
 }
 
@@ -2620,7 +2620,7 @@ func c2_finish_tool_batch(
     history_digest: appended.digest,
     open_waits: st.open_waits,
     park_ordinal: st.park_ordinal,
-    park_attempt: st.park_attempt
+    park_attempt: st.park_attempt, stream_retries: st.stream_retries
   };
   c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
 }
@@ -2672,7 +2672,7 @@ func c2_continue_tool_batch(
         history_digest: st.history_digest,
         open_waits: st.open_waits,
         park_ordinal: st.park_ordinal,
-        park_attempt: st.park_attempt
+        park_attempt: st.park_attempt, stream_retries: st.stream_retries
       };
       c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
     }
@@ -2734,7 +2734,7 @@ func c2_candidate_approved_state(
     history_digest: appended.digest,
     open_waits: st.open_waits,
     park_ordinal: st.park_ordinal,
-    park_attempt: st.park_attempt
+    park_attempt: st.park_attempt, stream_retries: 0
   }
 }
 
@@ -3079,7 +3079,7 @@ func c2_loop(
             history_digest: appended.digest,
             open_waits: st.open_waits,
             park_ordinal: st.park_ordinal,
-            park_attempt: st.park_attempt
+            park_attempt: st.park_attempt, stream_retries: st.stream_retries
           };
           c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
         },
@@ -3141,7 +3141,7 @@ func c2_loop(
             history_digest: { at: digest_messages(cp_msgs), prev: st.history_digest.at },
             open_waits: st.open_waits,
             park_ordinal: st.park_ordinal,
-            park_attempt: st.park_attempt
+            park_attempt: st.park_attempt, stream_retries: st.stream_retries
           };
           c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
         },
@@ -3365,7 +3365,7 @@ func c2_loop(
                 history_digest: st.history_digest,
                 open_waits: pending.open_waits,
                 park_ordinal: st.park_ordinal,
-                park_attempt: st.park_attempt
+                park_attempt: st.park_attempt, stream_retries: st.stream_retries
               };
               c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
             }
@@ -3517,12 +3517,12 @@ func c2_loop(
                   -- session.ail and it is no longer the last in the driver —
                   -- `context_usage` reads four more through the same port.
                   let capt = if not e.retryable then { let capture = st.provider.env_get(stepped.world, "MOTOKO_CAPTURE_FAILED_PAYLOAD", ""); let _ = if capture.value != "" then capture_failing_payload(e, compacted_msgs) else (); witness(session_id, trace_after_end, advance(capture.next_state, EnvRead)) } else { trace: trace_after_end, world: stepped.world }; -- PLAN-001 P2 Part 5(b): read from the step's successor, advanced and witnessed; `capt` (not `exchange.next_state`) feeds both arms below. On a retryable error it is exactly `trace_after_end`/`stepped.world`
-                  if should_retry_stream_error(e.retryable, policy.step.retry_stream_errors, policy.step.step_budget - step_idx) then {
+                  if should_retry_stream_error(e.retryable, policy.step.retry_stream_errors, policy.step.step_budget - step_idx) && st.stream_retries < policy.step.stream_retry.max_retries then { -- the second conjunct is `agent.max_retries`: after that many retries in a row the next failure takes the terminal arm below
                     let retry_event = StreamErrorRetry({ step: step_idx, error: e.message });
                     let _ = ledger_emit(session_id, retry_event);
-                    let trace_with_retry = ledger_append(capt.trace, WireRecord(retry_event));
-                    let trace_with_delta = c2_journal(session_id, trace_with_retry,
-                      [c2_state_delta_event(identity.run_id, step_idx, st.prior_counts, trace_with_retry, st.telemetry, chain.artifacts, artifacts_changed)]);
+                    let trace_with_retry = ledger_append(capt.trace, WireRecord(retry_event)); let delay_ms = stream_retry_delay_ms(st.stream_retries, policy.step.stream_retry.retry_base_ms, policy.step.stream_retry.retry_cap_ms); let waited = st.provider.clock_sleep(capt.world, delay_ms); let backed = witness(session_id, trace_with_retry, advance(waited.next_state, ClockRead)); -- THE BACKOFF. A retry used to follow its failure at once: 1,000 failed calls in four seconds, a step each. The wait goes through the clock port, so a live run sleeps and a deterministic one moves `clock_ms`; it is advanced and witnessed like any helped request, after the retry event (an observer learns of the retry before the pause, not after it) and before the delta below. `delay_ms` is bound first because the leaf inventory's call matcher does not follow nested parentheses.
+                    let trace_with_delta = c2_journal(session_id, backed.trace,
+                      [c2_state_delta_event(identity.run_id, step_idx, st.prior_counts, backed.trace, st.telemetry, chain.artifacts, artifacts_changed)]);
                     let next_state: C2LoopState = {
                       msgs: st.msgs,
 	                      step_idx: step_idx + 1,
@@ -3530,7 +3530,7 @@ func c2_loop(
 	                      ext_artifacts: chain.artifacts,
 	                      telemetry: st.telemetry,
 	                      provider: st.provider,
-	                      world_state: capt.world,
+	                      world_state: backed.world,
                       pending_tool_calls: [],
                       pending_tool_context: [],
                       pending_tool_prefix: [],
@@ -3552,12 +3552,12 @@ func c2_loop(
                       history_digest: st.history_digest,
                       open_waits: st.open_waits,
                       park_ordinal: st.park_ordinal,
-                      park_attempt: st.park_attempt
+                      park_attempt: st.park_attempt, stream_retries: st.stream_retries + 1
                     };
                     c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
                   } else {
                     -- Terminal: unretried provider/stream failure. WI-D1 made this `exchange.next_state` rather than `st.world_state`; PLAN-001 P2 Part 5(b) makes it `capt.world`, the capture read's witnessed successor — plan rule S12, and the measurement is recorded at `ports.provider_outcome_record`. This edit is deliberately line-count-neutral (S18): the four routed clock anchors below it must not move.
-                    c2_finalize(st.provider, capt.world, session_id, model, st.totals, step_idx, TermProviderFailure, e.message, started_at_ms, capt.trace, emissions_after_call, Err(e), c2_final_state(st))
+                    let final_msg = if st.stream_retries > 0 && should_retry_stream_error(e.retryable, policy.step.retry_stream_errors, policy.step.step_budget - step_idx) then "${e.message} (gave up after ${show(st.stream_retries)} retries in a row; the limit is agent.max_retries)" else e.message; c2_finalize(st.provider, capt.world, session_id, model, st.totals, step_idx, TermProviderFailure, final_msg, started_at_ms, capt.trace, emissions_after_call, Err({ e | message: final_msg }), c2_final_state(st)) -- the retry rule still says yes here only when the streak limit said no, so the message names the limit exactly then, in the run summary and in the error the caller reports
                   }
                 },
                 Ok(result) => {
@@ -3643,7 +3643,7 @@ func c2_loop(
                         history_digest: appended.digest,
                         open_waits: st.open_waits,
                         park_ordinal: st.park_ordinal,
-                        park_attempt: st.park_attempt
+                        park_attempt: st.park_attempt, stream_retries: 0
                       };
                       c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
                     },
@@ -3690,7 +3690,7 @@ func c2_loop(
                           history_digest: appended.digest,
                           open_waits: st.open_waits,
                           park_ordinal: st.park_ordinal,
-                          park_attempt: st.park_attempt
+                          park_attempt: st.park_attempt, stream_retries: 0
                         };
                         c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
                       } else {
@@ -3735,7 +3735,7 @@ func c2_loop(
                               history_digest: appended.digest,
                               open_waits: st.open_waits,
                               park_ordinal: st.park_ordinal,
-                              park_attempt: st.park_attempt
+                              park_attempt: st.park_attempt, stream_retries: 0
                             };
                             c2_loop(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, session_id, identity, started_at_ms, next_state)
                           }
@@ -4635,12 +4635,12 @@ export func run_v2_with_conversation(
   -- a new helped `EnvRead` and re-pin the five fixtures that name the policy
   -- init's exact key set). Both are 0/"" for every run before P3.
   profile: string,
-  resume_count: int
+  resume_count: int, stream_retry: StreamRetry -- the profile's `agent.max_retries`, `retry_base_ms` and `retry_cap_ms`, from `rpc.run_with_config`
 ) -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
   let initial_messages = msgs_to_messages(initial_msgs);
   let live_provider = ported_provider(rt, provider);
   let init = session_policy_init(live_provider.ports, live_provider.world, model, step_budget, max_cost_millicents, cost_rates);
-  let policy = init.policy;
+  let policy = { init.policy | step: { init.policy.step | stream_retry: stream_retry } };
   let started_provider = { live_provider | world: init.next_state };
   -- Ordered after `ported_provider` because WI-A12 made `derive_session_id`
   -- read the world clock through the port instead of ambient `now()`, so it
@@ -4793,10 +4793,10 @@ export func run_v2_resume_with_conversation(
   cost_rates: CostRates,
   provider: StepProvider,
   profile: string,
-  resume_count: int
+  resume_count: int, stream_retry: StreamRetry -- as `run_v2_with_conversation`'s
 ) -> () ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
   let live_provider = ported_provider(rt, provider);
-  let init = session_policy_init(live_provider.ports, live_provider.world, plan.model, step_budget, max_cost_millicents, cost_rates);
+  let init0 = session_policy_init(live_provider.ports, live_provider.world, plan.model, step_budget, max_cost_millicents, cost_rates); let init = { init0 | policy: { init0.policy | step: { init0.policy.step | stream_retry: stream_retry } } };
   let started_provider = { live_provider | world: init.next_state };
   let session_id = derive_session_id(started_provider.ports, started_provider.world).id;
   let initial_ordinal = 0;
@@ -5325,14 +5325,14 @@ func test_runtime_status_includes_prior_conversation_counts() -> bool ! {IO, Tra
       history_digest: c2_seed_digest([]),
       open_waits: [],
       park_ordinal: initial_park_ordinal(false),
-      park_attempt: 0
+      park_attempt: 0, stream_retries: 0
     };
     let policy: SessionPolicy = {
       step: {
         step_budget: 100,
         max_cost_millicents: 0,
         cost_metered: false,
-        retry_stream_errors: false,
+        retry_stream_errors: false, stream_retry: default_stream_retry(),
         require_system_prompt: true,
         model: "m",
         provider_base_url: "",
@@ -5378,14 +5378,14 @@ func test_runtime_status_reports_actual_context_window() -> bool ! {IO, Trace}
       history_digest: c2_seed_digest([]),
       open_waits: [],
       park_ordinal: initial_park_ordinal(false),
-      park_attempt: 0
+      park_attempt: 0, stream_retries: 0
     };
     let policy: SessionPolicy = {
       step: {
         step_budget: 100,
         max_cost_millicents: 0,
         cost_metered: false,
-        retry_stream_errors: false,
+        retry_stream_errors: false, stream_retry: default_stream_retry(),
         require_system_prompt: true,
         model: "m",
         provider_base_url: "",
