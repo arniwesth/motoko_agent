@@ -174,7 +174,14 @@ def verifier_rejects(path: str, name: str) -> tuple[bool | None, str]:
 
     lines = (res.stdout + res.stderr).splitlines()
     for i, line in enumerate(lines):
-        if re.search(rf"\b(VERIFIED|SKIPPED|ERROR)\s+{re.escape(name)}\b", line):
+        # AILANG v1.0 qualifies a verdict: `VERIFIED (bounded: depth 3) f`,
+        # `VERIFIED (inductive: ...) f`, `INCONCLUSIVE (bounded: ...) f`. Any
+        # VERIFIED means the body is inside the fragment, so the excuse is wrong;
+        # INCONCLUSIVE means the solver could not decide even `0 == 0`, which is
+        # the excuse's claim. Without the qualifier in the pattern a bounded
+        # VERIFIED read as "did not compile".
+        if re.search(rf"\b(VERIFIED|INCONCLUSIVE|SKIPPED|ERROR)(?:\s+\([^)]*\))?\s+{re.escape(name)}\b",
+                     line):
             if "VERIFIED" in line:
                 return False, "VERIFIED"
             detail = ""

@@ -3420,8 +3420,15 @@ test: test_core
 # "no functions with contracts"; v0.47 says "N exported functions: N without
 # contracts" (a file with some contracts reads "N verified, M without contracts").
 # Reasons, not rejection codes: verify.go:340-349 strips codes from the human message.
+#
+#   bounded   AILANG v1.0 prints `VERIFIED (bounded: depth N) f` when the solver
+#             checked the contract with recursion (a recursive callee, or a
+#             recursive type such as Json) unrolled N levels. It found no
+#             counterexample that deep; that is not a proof, and the verifier says
+#             so ("absent recursion depth is not an inductive proof"). Counted apart
+#             from proven, and does not fail. `VERIFIED (inductive: ...)` is a proof.
 verify_core:
-	@proven=0; unstated=0; blocked=0; fail=0; bare=0; \
+	@proven=0; bounded=0; unstated=0; blocked=0; fail=0; bare=0; \
 	for f in src/core/*.ail; do \
 		case "$$f" in *_test.ail) continue ;; esac; \
 		out="$$(ailang verify "$$f" 2>&1)"; \
@@ -3445,24 +3452,26 @@ verify_core:
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
-		v="$$(echo "$$out" | grep -c 'VERIFIED')"; \
+		bd="$$(echo "$$out" | grep -c 'VERIFIED (bounded')"; \
+		v="$$(echo "$$out" | grep 'VERIFIED' | grep -vc 'VERIFIED (bounded')"; \
 		u="$$(echo "$$out" | grep 'Reason:' | grep -c 'no ensures clause')"; \
 		b="$$(echo "$$out" | grep -c 'Reason:')"; b=$$((b - u)); \
-		if [ $$v -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
+		if [ $$v -eq 0 ] && [ $$bd -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
 			echo "  ? $$f (contracts present but no verdict parsed -- gate cannot classify)"; \
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
 		desc=""; \
 		[ $$v -gt 0 ] && desc="$$v proven"; \
+		[ $$bd -gt 0 ] && desc="$${desc:+$$desc, }$$bd bounded"; \
 		[ $$u -gt 0 ] && desc="$${desc:+$$desc, }$$u unstated"; \
 		[ $$b -gt 0 ] && desc="$${desc:+$$desc, }$$b blocked"; \
 		if [ $$u -gt 0 ]; then mark="!"; elif [ $$b -gt 0 ]; then mark="~"; else mark="✓"; fi; \
 		echo "  $$mark $$f ($$desc)"; \
 		echo "$$out" | awk '/SKIPPED/ { name = $$3 } /Reason:/ { sub(/^ *Reason: */, ""); print "      " name ": " $$0 }'; \
-		proven=$$((proven + v)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
+		proven=$$((proven + v)); bounded=$$((bounded + bd)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
 	done; \
-	echo "verify_core: $$proven contracts proven, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
+	echo "verify_core: $$proven contracts proven, $$bounded bounded, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
 	if [ -f tools/verify_classify/contracts.register ]; then \
 		sed -n 's/^# totals: /verify_core: pinned classification -- /p' tools/verify_classify/contracts.register; \
 		echo "  proven counts contracts; only 'substantive' constrains a body (ADR-001 §1)."; \
@@ -3537,7 +3546,7 @@ verify_mutations:
 	@./scripts/verify_contract_mutations.sh
 
 verify_ext:
-	@proven=0; unstated=0; blocked=0; fail=0; bare=0; \
+	@proven=0; bounded=0; unstated=0; blocked=0; fail=0; bare=0; \
 	for f in $$(find src/core/ext -name "*.ail" ! -name "*_test.ail"); do \
 		out="$$(ailang verify "$$f" 2>&1)"; \
 		rc=$$?; \
@@ -3560,24 +3569,26 @@ verify_ext:
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
-		v="$$(echo "$$out" | grep -c 'VERIFIED')"; \
+		bd="$$(echo "$$out" | grep -c 'VERIFIED (bounded')"; \
+		v="$$(echo "$$out" | grep 'VERIFIED' | grep -vc 'VERIFIED (bounded')"; \
 		u="$$(echo "$$out" | grep 'Reason:' | grep -c 'no ensures clause')"; \
 		b="$$(echo "$$out" | grep -c 'Reason:')"; b=$$((b - u)); \
-		if [ $$v -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
+		if [ $$v -eq 0 ] && [ $$bd -eq 0 ] && [ $$u -eq 0 ] && [ $$b -eq 0 ]; then \
 			echo "  ? $$f (contracts present but no verdict parsed -- gate cannot classify)"; \
 			fail=$$((fail + 1)); \
 			continue; \
 		fi; \
 		desc=""; \
 		[ $$v -gt 0 ] && desc="$$v proven"; \
+		[ $$bd -gt 0 ] && desc="$${desc:+$$desc, }$$bd bounded"; \
 		[ $$u -gt 0 ] && desc="$${desc:+$$desc, }$$u unstated"; \
 		[ $$b -gt 0 ] && desc="$${desc:+$$desc, }$$b blocked"; \
 		if [ $$u -gt 0 ]; then mark="!"; elif [ $$b -gt 0 ]; then mark="~"; else mark="✓"; fi; \
 		echo "  $$mark $$f ($$desc)"; \
 		echo "$$out" | awk '/SKIPPED/ { name = $$3 } /Reason:/ { sub(/^ *Reason: */, ""); print "      " name ": " $$0 }'; \
-		proven=$$((proven + v)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
+		proven=$$((proven + v)); bounded=$$((bounded + bd)); unstated=$$((unstated + u)); blocked=$$((blocked + b)); \
 	done; \
-	echo "verify_ext: $$proven contracts proven, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
+	echo "verify_ext: $$proven contracts proven, $$bounded bounded, $$unstated unstated, $$blocked blocked; $$fail files failed, $$bare bare"; \
 	if [ "$$unstated" -ne 0 ]; then \
 		echo "verify_ext: FAIL -- $$unstated contract(s) declare requires with no ensures."; \
 		echo "  An incomplete annotation reads as specified and is checked by nothing."; \

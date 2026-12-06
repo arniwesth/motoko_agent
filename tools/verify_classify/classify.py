@@ -74,7 +74,7 @@ class Contract:
     ensures: str         # contract text, braces stripped
     body: str            # body block, braces INCLUDED
     solve_ms: float | None = None
-    taut: str = ""       # VERIFIED | VIOLATION | SKIPPED
+    taut: str = ""       # VERIFIED | BOUNDED | VIOLATION | INCONCLUSIVE | SKIPPED
     det: str = ""
     cls: str = "unclassified"
     provenance: str = "-"
@@ -189,7 +189,8 @@ def scan(path: Path) -> list[Contract]:
 RESULT_RE = re.compile(r"\bresult\b")
 
 
-def probe_source(module_path: Path, contracts: list[Contract]) -> str:
+def probe_source(module_path: Path, contracts: list[Contract],
+                 no_det: frozenset[str] = frozenset()) -> str:
     src = module_path.read_text()
     rel = str(module_path.relative_to(ROOT))
     stem = module_path.stem
@@ -215,6 +216,8 @@ def probe_source(module_path: Path, contracts: list[Contract]) -> str:
             f"  ensures {{ {c.ensures} }}\n"
             f"  {{ {FREE} }}\n"
         )
+        if c.name in no_det:
+            continue
         parts.append(
             f"pure func det_{c.name}({c.params}{sep}{FREE}: {c.ret}) -> {c.ret}\n"
             f"  requires {{ {determine_requires} }}\n"
@@ -225,8 +228,17 @@ def probe_source(module_path: Path, contracts: list[Contract]) -> str:
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+# AILANG v1.0 qualifies some verdicts (cmd/ailang/verify_print.go):
+#   VERIFIED (inductive: <how>) f   a proof by induction: VERIFIED
+#   VERIFIED (bounded: depth N) f   holds up to N levels of recursion: NOT a
+#                                    proof, so it is recorded as BOUNDED
+#   INCONCLUSIVE [(bounded: ...)] f the solver could not decide
+# A BOUNDED or INCONCLUSIVE probe can make a contract neither a tautology nor
+# spec-equals-body; classify() leaves it unclassified unless both probes found
+# a counterexample, which is a counterexample however it was found.
 VERDICT_RE = re.compile(
-    r"(VERIFIED|VIOLATION|SKIPPED|ERROR)\s+(\w+)(?:\s+([\d.]+)ms)?"
+    r"(VERIFIED|VIOLATION|INCONCLUSIVE|SKIPPED|ERROR)"
+    r"(?:\s+\((inductive|bounded)\b[^)]*\))?\s+(\w+)(?:\s+([\d.]+)ms)?"
 )
 
 
@@ -244,8 +256,11 @@ def verdicts(
     for line in blob.splitlines():
         m = VERDICT_RE.search(ANSI_RE.sub("", line))
         if m:
-            ms = float(m.group(3)) if m.group(3) else None
-            found[m.group(2)] = (m.group(1), ms)
+            status = m.group(1)
+            if status == "VERIFIED" and m.group(2) == "bounded":
+                status = "BOUNDED"
+            ms = float(m.group(4)) if m.group(4) else None
+            found[m.group(3)] = (status, ms)
 
     errors = sorted(name for name, (status, _) in found.items() if status == "ERROR")
     if errors:
@@ -304,7 +319,10 @@ HEADER = """\
 #   spec-equals-body  DETERMINE verified -- admits only the body's answer. A
 #                     regression test, not evidence; a standing invitation to
 #                     look for the weaker property (ADR-001 §1).
-#   unclassified      a probe was SKIPPED; the fragment could not decide.
+#   unclassified      a probe was SKIPPED, BOUNDED or INCONCLUSIVE; the fragment
+#                     could not decide. Or the result type has no Eq, so the
+#                     DETERMINE probe (`result == <body>`) cannot be written and
+#                     only TAUT ran (det = NO-EQ); see collect().
 #
 # Both probes preserve the function's original requires clauses. Without that,
 # an ensures implied entirely by a precondition would be mislabelled substantive
@@ -372,6 +390,33 @@ def parse_register(text: str) -> dict[tuple[str, str], dict]:
 
 # --------------------------------------------------------------------------
 
+NO_EQ_RE = re.compile(r"ensures clause of det_(\w+) at [^\n]*No instance for Eq\[")
+
+
+def no_eq_det_probes(path: Path, probe: Path, contracts: list[Contract]) -> frozenset[str]:
+    """Write `probe`, leaving out each DETERMINE probe the compiler refuses
+    because the result type has no Eq; return the names left out.
+
+    DETERMINE is `ensures { result == <body> }`, and `==` needs Eq on the result.
+    A type from another package that does not derive it (std/ai's MediaPart, so
+    `Result[MediaPart, string]`) cannot be compared, and AILANG v1.0 says so with
+    TC_CONTRACT_001 "No instance for Eq[...]", naming the probe. Such a contract
+    is classified from TAUT alone. Only that refusal is handled here: any other
+    compile error still reaches verdicts() and fails closed.
+    """
+    no_det: set[str] = set()
+    for _ in range(len(contracts) + 1):
+        probe.write_text(probe_source(path, contracts, frozenset(no_det)))
+        out = subprocess.run(["ailang", "check", str(probe.relative_to(ROOT))],
+                             capture_output=True, text=True, cwd=ROOT)
+        refused = set(NO_EQ_RE.findall(ANSI_RE.sub("", out.stdout + out.stderr)))
+        refused &= {c.name for c in contracts}
+        if not refused - no_det:
+            return frozenset(no_det)
+        no_det |= refused
+    return frozenset(no_det)
+
+
 def collect() -> list[Contract]:
     GEN.mkdir(parents=True, exist_ok=True)
     for stale in GEN.glob("*.ail"):
@@ -392,16 +437,17 @@ def collect() -> list[Contract]:
                 c.solve_ms = v[1]
 
         probe = GEN / f"{path.stem}_probe.ail"
-        probe.write_text(probe_source(path, contracts))
+        no_det = no_eq_det_probes(path, probe, contracts)
         expected_probes = {
             probe_name
             for c in contracts
             for probe_name in (f"taut_{c.name}", f"det_{c.name}")
+            if not (probe_name.startswith("det_") and c.name in no_det)
         }
         got = verdicts(probe, expected_probes)
         for c in contracts:
             c.taut = got[f"taut_{c.name}"][0]
-            c.det = got[f"det_{c.name}"][0]
+            c.det = "NO-EQ" if c.name in no_det else got[f"det_{c.name}"][0]
 
         classify(contracts)
         all_contracts.extend(contracts)

@@ -1,0 +1,12 @@
+module tools/verify_classify/fixtures/no_eq_result
+
+-- The result type has no Eq: `Shape` does not derive it, so the DETERMINE probe
+-- (`ensures { result == <body> }`) does not type-check. The classifier must
+-- leave that probe out and classify from TAUT alone (det = NO-EQ), not fail the
+-- whole module, and not call the contract substantive on TAUT alone.
+type Shape = Dot(int) | Line(int, int)
+
+pure func dot_at(x: int) -> Shape
+  requires { x >= 0 }
+  ensures { match result { Dot(k) => k >= 0, Line(_, _) => false } }
+  { Dot(x) }
