@@ -598,7 +598,7 @@ check src/core/tool_phase.ail 404 'exec_scratchpad_cell_ws' "the call attributed
 # `omitted_site`), and the three profiles: driver_only v30 -> v31, no_ops v19 ->
 # v20, compose v11 -> v12. `driver_plus_herdr` is NOT re-issued (DST_KNOWN_RED).
 
-check src/core/test/stub_step.ail 203 'now()' "the one remaining ambient clock (declared UNROUTED core)"
+check src/core/test/stub_step.ail 203 'now()' "the one ambient clock READ (declared UNROUTED core)"
 # PLAN-002 W4 RE-BASELINED THE FIVE session.ail ANCHORS A TWELFTH TIME --
 # `1447/1706/1818/4012/4233 -> 1471/1730/1842/4302/4523` (+24, +24, +24, +290,
 # +290). The drift is W4's own (ADR-002 D2): `C2LoopState.park_ordinal`/
@@ -797,6 +797,30 @@ for l in 1463 1722 1834 3834 4013; do
   check src/core/session.ail "$l" 'clock_now' "a routed core clock site"
 done
 check src/core/tool_phase.ail 499 'clock_now' "the FIFTH routed core clock site (D4's table says four)"
+
+# THE STREAM-RETRY BACKOFF (2026-12-06) ADDED TWO SITES, AND THIS ONE IS A TABLE
+# CORRECTION, not a re-baseline: the first since WI-C5, and the first that adds
+# rather than moves. `c2_loop`'s retry arm now waits through `Ports.clock_sleep`
+# before it retries a failed model stream. The call is at `session.ail:3523`,
+# the SEVENTH routed core site and the only one that is not a read; the live
+# adapter's real `sleep` is at `stub_step.ail:204`, the second ambient site,
+# declared UNROUTED beside `:203` with `make world_state` as its instrument.
+#
+# THE D4 JUDGEMENT, with the evidence: the edits to session.ail and
+# stub_step.ail were written line-neutral, so none of the eight anchors above
+# moved, and the anchored expressions are byte-identical against
+# `git show d61630f1:` at the same offsets. `:204` is the line that closes the
+# live `clock_now` closure, so the read at `:203` is still the only ambient one.
+#
+# WIDTH: this file; `dst_attribution_table.ail` (2 rows, 1 test literal, header
+# notes 2 and 3); `profile_definition_dst.ail` (the second declaration, and the
+# catalogue literal); the four profiles (driver_only v38 -> v39, no_ops v27 ->
+# v28, compose v19 -> v20, herdr v8 -> v9, each with the new content hash and
+# the second unrouted declaration); and `driver_plus_herdr/8` -> `/9` in
+# herdr_graded_dst.ail. The same versions stand for the fault catalogue's move
+# to `fault-catalogue/4` (one row's `logical_transition`).
+check src/core/session.ail 3523 'st.provider.clock_sleep(' "the SEVENTH routed core clock site (the retry wait)"
+check src/core/test/stub_step.ail 204 'sleep(ms)' "the live wait (declared UNROUTED core)"
 
 if [ "$fail" -ne 0 ]; then
   echo
