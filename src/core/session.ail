@@ -35,7 +35,7 @@ import std/string (trim, startsWith, substring, toLower, contains, find)
 import std/string as Str (length)
 import std/fs (writeFileResult)
 import std/process (ProcessError, ProcessOutput)
-import std/crypto (sha256Hex)
+import std/crypto (sha256Hex) import src/core/test/effectful_tests (report_effectful_tests) -- joined onto this line so the five clock anchors do not move
 import std/trace as Trace
 import src/core/tool_catalog (tools_with_extensions)
 import src/core/tool_contract (call_to_json)
@@ -194,7 +194,6 @@ import src/core/hook_phase (stage_record)
 import src/core/recovery (should_retry_stream_error)
 import src/core/tool_phase (resolve_approval, execute_allowed_tool_call, dispatch_tool_entries_with_builtin, ToolDispatchDone, ToolDispatchPending)
 import src/core/ports (ParkRequest, WakeInput, WakeOutcome, wake_outcome_id, wake_outcome_detail, wake_outcome_of, Settled, Lost, OperatorInput, TimedOut, HostError, Aborted, ScriptedStep, ApprovalAllowed, ApprovalDenied, Ports, PortedProvider, WorldState, empty_world_state, context_reader_of, PathKind, PathMissing, PathFile, PathDir, EnvRead, ClockRead, ToolExec, RequestWitness, ToolFailed, NoTools) import src/core/world_ordinal (advance, request_class_id) -- PLAN-001 P2 Part 1: the request classes and their one writer, joined onto this line so the five clock anchors do not move. WI-D18: PathKind crosses the ABI boundary in `ext_ports_of` and the translation is an exhaustive match, not a string. 031 P1.1: `ToolFailed` imported BY NAME -- ABI 8.0's `ObservedToolOutcome` declares a `ToolFailed` too, and on v0.33.0 an unimported constructor resolves to the EARLIEST import's (the ABI's, line 48); a named import binds ports' (evidence/P1.1/ctor_collision/)
-import src/core/test/effectful_tests (report_effectful_tests)
 
 type SessionPolicy = {
   step: StepPolicy,
