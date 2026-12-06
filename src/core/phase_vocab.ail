@@ -327,7 +327,12 @@ pure func canonical_message_body(m: Message) -> string {
 -- digest over a pre-#2458 history is unchanged; the new shapes get their own
 -- tags (`ir{` an Image with a resolution, `fm{` a File), and the length-prefixed
 -- frames keep the concatenation injective.
-pure func canonical_media_part(p: MediaPart) -> string {
+-- Every frame carries one of the three tags and closes its brace: a digest over
+-- a default-resolution Image depends on the `im{` tag staying its own.
+pure func canonical_media_part(p: MediaPart) -> string
+  ensures { (startsWith(result, "im{") || startsWith(result, "ir{") || startsWith(result, "fm{"))
+            && endsWith(result, "}") }
+{
   match p {
     Image(i) =>
       if i.resolution == "" then "im{${frame("source", i.source)}${frame("mime", i.mime)}}"

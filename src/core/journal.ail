@@ -371,7 +371,9 @@ export pure func image_json(i: ImagePart) -> Json {
 -- recorded journal still decodes and every chain digest is unchanged. The new
 -- shapes are additive: an Image with an explicit resolution adds "resolution";
 -- a File is tagged "kind":"file" and carries all four of its fields.
-export pure func media_json(p: MediaPart) -> Json {
+export pure func media_json(p: MediaPart) -> Json
+  ensures { has(result, "mime") }
+{
   match p {
     Image(i) =>
       if i.resolution == "" then image_json({ source: i.source, mime: i.mime })
@@ -475,7 +477,9 @@ pure func image_of_json(j: Json, where: string) -> Result[ImagePart, string] {
 
 -- An optional string key: absent is "", present and not a string refuses.
 @allow_empty_ok("an absent optional media key is its default: no \"kind\" is an Image, no \"resolution\" is the provider default")
-pure func opt_media_string(j: Json, key: string, where: string) -> Result[string, string] {
+pure func opt_media_string(j: Json, key: string, where: string) -> Result[string, string]
+  ensures { has(j, key) || result == Ok("") }
+{
   match get(j, key) {
     None => Ok(""),
     Some(_) => req_string(j, key, where)
@@ -484,7 +488,9 @@ pure func opt_media_string(j: Json, key: string, where: string) -> Result[string
 
 -- The inverse of media_json. No "kind" is an Image (every journal written
 -- before #2458); "file" is a File; any other kind refuses rather than guess.
-pure func media_of_json(j: Json, where: string) -> Result[MediaPart, string] {
+pure func media_of_json(j: Json, where: string) -> Result[MediaPart, string]
+  ensures { has(j, "source") || has(j, "uri") || (match result { Err(_) => true, Ok(_) => false }) }
+{
   match opt_media_string(j, "kind", where) {
     Err(e) => Err(e),
     Ok(kind) =>
