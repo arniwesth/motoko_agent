@@ -158,6 +158,39 @@ ends every herdr session. `agent.sh ovis` says so if it finds a container withou
 A **session** is a whole herdr server with its own panes, sockets and persisted state. You usually want one,
 with several panes in it — a second session is for work that must be genuinely independent.
 
+### A model server on the host
+
+The agent cannot reach the host, so a local OpenAI-compatible server there (omlx, llama.cpp, LM Studio,
+vLLM) is reached through the `model-relay` service. It is a socat container that forwards
+`model-relay:9931`, inside the stack, to one port on the host: `LOCAL_MODEL_HOST_PORT` from `.env`, 9931 if
+unset. Only that port is opened. The egress proxy still refuses the host and every private range.
+
+Point a Motoko profile at it. Copy a profile, e.g. `.motoko/config/default/` to `.motoko/config/omlx/`, and
+set three keys under `agent` in its `config.json`:
+
+```json
+"model": "openai/<the id the server lists at /v1/models>",
+"openai_base_url": "http://model-relay:9931/v1",
+"context_limit": 32768
+```
+
+Then `PROFILE=omlx make run`, or `/profile omlx` in a running TUI. No `OPENAI_API_KEY` is needed: AILANG
+calls a custom `OPENAI_BASE_URL` without one. Set `context_limit` to the window the server actually serves.
+Without it Motoko skips compaction (see `docs/configuration.md`, *Model identifiers*). Use a profile rather
+than putting `OPENAI_BASE_URL` in `.env`: the dev container takes `.env` whole, and the name `model-relay`
+means nothing there.
+
+The relay starts with the rest of the stack. A stack started before it existed does not have it, and the
+agent's `NO_PROXY` changed with it, so the agent container must be recreated: `agent.sh stop`, then
+`agent.sh` (this ends every herdr session). To check it from inside, `curl http://model-relay:9931/v1/models`
+should list the server's models. A connection reset or refusal means nothing answers on the host port. On
+OrbStack, a server bound only to the Mac's `127.0.0.1` is still reachable. Elsewhere it may need to listen
+on all interfaces.
+
+What this opens: the server's whole API on that port, to every process in the container, admin routes
+included if it has any. To close it, delete the service and `model-relay` from `NO_PROXY` in
+`docker-compose.yml`, then recreate the stack.
+
 ### Versions: herdr and the CLIs float, agent-browser is pinned
 
 [versions.env](./versions.env) carries the agent-browser version, and is committed. Herdr and the agent CLIs
@@ -265,6 +298,7 @@ make agent_confined_check                    # the same thing
 #                   credential, the profile marker, every baked-in tool present, no host.docker.internal
 #   leg 7:          the egress boundary — no direct route off-box, public egress ONLY through the proxy,
 #                   and the proxy itself refuses private/reserved destinations
+#   leg 8:          model-relay is in NO_PROXY; reports whether a model server answers behind it
 
 # R7 — the git-configuration and frozen-content audit. Owner: a human, from a host terminal.
 #   RECORD ONLY AFTER SANITISING: a baseline taken over a planted directive approves it.
@@ -324,7 +358,9 @@ not into RFC1918 or CGNAT space. The one exit dual-homed onto both that network 
 `egress-proxy`, a squid forward proxy, and the agent's `HTTP(S)_PROXY` points at it. (`ovis-relay` is
 dual-homed too, but inbound only: it publishes Ovis on the host's loopback and connects to nothing but
 `agent:7317`. It is also why the agent has no `ports:` of its own: Docker publishes none for a container on
-an internal network alone.) It never decrypts —
+an internal network alone. `model-relay` is dual-homed as well, and is the one deliberate exception to "no
+reachability of the host": it forwards to a single host port the operator fixes, for a local model server.
+See *A model server on the host*.) The proxy never decrypts —
 clients issue `CONNECT host:443` and it decides by destination — so there is no CA to install and no
 credential exposed to it.
 
