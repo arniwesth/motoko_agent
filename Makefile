@@ -1618,6 +1618,13 @@ fault_catalogue:
 # WI-C3 flipped `StreamDelta.reaches_trace_today` without updating its pinned
 # literal. Two items reported "every target but two passes" over it. All six now
 # run as checked commands.
+#
+# phase_vocab.ail's contract on canonical_media_part becomes a property that
+# never runs: its parameter is std/ai's MediaPart, and AILANG derives generators
+# only for types declared in the same file. `ailang test` exits 1 on any skip, so
+# this target and terminal_trace run the suite through
+# scripts/ailang_test_named_skips.sh, which pins that one skip by name.
+PHASE_VOCAB_PINNED_SKIPS := canonical_media_part_property_1
 .PHONY: event_vocabulary
 event_vocabulary:
 	@set -eu; \
@@ -1641,7 +1648,7 @@ event_vocabulary:
 	fi; \
 	echo "  ✓ $$variants LedgerEvent variants == $$rows vocabulary rows == $$goldens golden-pinned variants"; \
 	ailang test src/core/dst_event_vocabulary.ail > /dev/null; echo "  ✓ src/core/dst_event_vocabulary.ail"; \
-	ailang test src/core/phase_vocab.ail > /dev/null && echo "  ✓ src/core/phase_vocab.ail (goldens)"
+	scripts/ailang_test_named_skips.sh src/core/phase_vocab.ail $(PHASE_VOCAB_PINNED_SKIPS)
 
 # D7's whole-execution invariant set (WI-A14 piece 1). Three checks, and the
 # structural ones exist for the reason every hand-written set in this project
@@ -2586,7 +2593,7 @@ terminal_trace:
 		echo "  ✓ all terminal returns route through c2_finalize"; \
 	fi; \
 	ailang test src/core/dst_result.ail > /dev/null; echo "  ✓ src/core/dst_result.ail"; \
-	ailang test src/core/phase_vocab.ail > /dev/null; echo "  ✓ src/core/phase_vocab.ail"; \
+	scripts/ailang_test_named_skips.sh src/core/phase_vocab.ail $(PHASE_VOCAB_PINNED_SKIPS); \
 	ailang test src/core/session.ail > /dev/null && echo "  ✓ src/core/session.ail"
 
 # Driver full-loop coverage (WI-A16). These seven smoke scripts exercise the v2
