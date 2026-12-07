@@ -1,0 +1,13 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 69
+verdict: close
+confidence: high
+reason: "Superseded on main by commit d9c819fa (headlessOutput = process.env.MOTOKO_HEADLESS === '1' in src/tui/src/index.ts:764-767,865-875,896-903); 162d stale conflicting draft (-2055 behind)."
+reviewed_head_sha: ba555f2ea3f1d44a9b02345b45f6012bcc17e9a0
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.854Z"

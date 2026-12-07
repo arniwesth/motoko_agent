@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 77
+verdict: close
+confidence: high
+reason: "162d stale conflicting draft (-2043 behind) that regresses .motoko/config/local/config.json max_steps (1010 -> 500) and conflicts with Makefile."
+blockers: "Salvage in fresh PR if Lean scratchpad is needed: 9-line leanEnv() $HOME/.elan/bin PATH fix in src/tui/src/env-server.ts:823-847 is still missing on main."
+reviewed_head_sha: daf024931c0ebd6febb831d11891007a408ace4b
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.847Z"

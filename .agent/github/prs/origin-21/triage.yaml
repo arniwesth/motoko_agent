@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 21
+verdict: close
+confidence: high
+reason: "Explicitly labeled 'do not merge' with author note 'This should go into its own repository'; 205d stale conflicting draft (-2194 behind) touching 54 diverged files including deleted src/core/ext/types.ail."
+blockers: "Salvage note: 17 unique C++/Emscripten WASM website files (src/main.cpp, web/, deploy-website.yml) do not exist on main or another repo; preserve branch or export before deleting."
+reviewed_head_sha: 66024231643e1e502fe7bb35ffeebadfdae82929
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.893Z"

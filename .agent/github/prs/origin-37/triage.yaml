@@ -1,0 +1,13 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 37
+verdict: close
+confidence: high
+reason: "Targets stale draft branch autoresearch-research (#35, -2181 behind main) rather than main (explaining fake clean +37/-0); 100% subsumed in git ancestry by #56 (1a4d9b63 is ancestor of 533b4e32) with 0 unique commits."
+reviewed_head_sha: 1a4d9b636e3af5282830c2676759ca59e91bc95f
+reviewed_main_sha: dbc9450be5c1019a36ab716280e444cfdfe6f345
+reviewed_at: "2026-12-07T19:21:06.879Z"

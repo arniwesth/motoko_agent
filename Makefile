@@ -194,6 +194,34 @@ pr_respond:
 	fi
 	@$(PR_LOOP) respond "$(PR_TARGET)" $(if $(filter 1,$(POST)),--post) $(PR_FLAGS)
 
+# PR-level triage across open pull requests: gather automated facts (CI,
+# mergeability, drift against main, overlaps, superseding hints) into the
+# gitignored cache, inspect diffs, and record merge / close / needs-review
+# verdicts in .agent/github/prs/<alias>-<n>/triage.yaml. Degree-1 automation:
+# scan only adds facts, set records judgments, and nothing merges or closes
+# on GitHub.
+#
+#   make pr_triage_scan                               # scan all open PRs on REMOTE
+#   make pr_triage_show PR=350                        # fact sheet (+ PR_FLAGS="--diff")
+#   make pr_triage_set PR=350 PR_FLAGS='--verdict merge --confidence high --reason "..."'
+#   make pr_triage_report                             # summary table (or PR_FLAGS="--format md")
+PR_TRIAGE := bun tools/pr/triage.ts
+
+.PHONY: pr_triage_scan pr_triage_show pr_triage_set pr_triage_report
+pr_triage_scan:
+	@$(PR_TRIAGE) scan --remote "$(REMOTE)" $(PR_FLAGS)
+
+pr_triage_show:
+	@test -n "$(PR)" || { echo "usage: make pr_triage_show PR=<n> [PR_FLAGS=--diff]"; exit 1; }
+	@$(PR_TRIAGE) show "$(PR)" --remote "$(REMOTE)" $(PR_FLAGS)
+
+pr_triage_set:
+	@test -n "$(PR)" || { echo "usage: make pr_triage_set PR=<n> PR_FLAGS='--verdict merge|close|needs-review --reason \"...\"'"; exit 1; }
+	@$(PR_TRIAGE) set "$(PR)" --remote "$(REMOTE)" $(PR_FLAGS)
+
+pr_triage_report:
+	@$(PR_TRIAGE) report --remote "$(REMOTE)" $(PR_FLAGS)
+
 # Mirror extension source packages into .packages/motoko_* for runtime extension loading.
 sync_packages:
 	@set -eu; \

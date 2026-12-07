@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 314
+verdict: needs-review
+confidence: high
+reason: "Completed, valuable Lean harness research (043, FINDINGS-001 Outcome D) already cited by 042/NOTE-001 and release trial-043-data, but PR metadata and trial/runs/ need review before landing."
+blockers: "1) Update PR title/body and origin-314/body.md (frozen 32 commits behind HEAD, still claiming 20 files / PLAN-001 unstarted). 2) Decide whether to trim ~232 duplicated repo/scratch files in trial/runs/ already archived in release trial-043-data (via follow-up commit to preserve tag ee73a1c8) or accept as-is."
+reviewed_head_sha: 465b1bfcaf5082b35adcbb206d59b655c84c7dba
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.820Z"
