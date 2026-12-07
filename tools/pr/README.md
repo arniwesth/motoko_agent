@@ -4,10 +4,11 @@ GitHub PR operations: author a PR body as a file and publish it, fetch review co
 what was decided about each one.
 
 ```
-                    ┌─ pr ──────> gh pr create ──> PR number written back
-                    │                └─────────> Linear attachment on MOT-<n>
-   .agent/github/ <─┼─ pr-sync ─< comments fetched into a disposable cache
-                    └─ pr-loop ─> gh pr comment ──> comment id written back
+                    ┌─ pr ────────> gh pr create ──> PR number written back
+                    │                  └─────────> Linear attachment on MOT-<n>
+   .agent/github/ <─┼─ pr-sync ───< comments fetched into a disposable cache
+                    ├─ pr-loop ───> gh pr comment ──> comment id written back
+                    └─ pr-triage ─< open PR facts cached; merge/close/review in triage.yaml
 ```
 
 The organising idea is that **the file on disk is the source of truth and GitHub is transport**.
@@ -206,6 +207,25 @@ after publishing, so naming by it would force a rename afterwards.
 
 `POST` must be exactly `1`. Anything else is refused rather than silently treated as off.
 
+## Triaging open PRs
+
+```sh
+make pr_triage_scan                                      # fetch CI, conflicts, drift, overlaps
+make pr_triage_show   PR=350                             # fact sheet (+ PR_FLAGS="--diff")
+make pr_triage_set    PR=350 PR_FLAGS='--verdict merge --confidence high --reason "…"'
+make pr_triage_report PR_FLAGS="--format md"             # grouped merge / review / close report
+```
+
+`pr-triage` applies the same ADR-001 D3 invariant at PR level: `scan` writes regenerable facts to
+`.agent/github/cache/<alias>-<n>/triage.json` and never touches judgments; `set` writes a
+git-versioned disposition (`merge | close | needs-review | pending`) with mandatory `reason` and
+reviewed commit SHAs to `.agent/github/prs/<alias>-<n>/triage.yaml`. If new commits land on a PR or
+a `merge`-marked PR develops conflicts or failing CI, `report` flags it `STALE` rather than erasing
+the earlier verdict. Nothing merges or closes PRs on GitHub.
+
+`.claude/skills/pr-triage/` carries the judgment rubric for evaluating diffs and deciding between
+`merge`, `close`, and `needs-review`.
+
 ## The invariant
 
 > **Sync only adds facts; only the loop changes judgments.**
@@ -266,7 +286,8 @@ The schema is **provisional** pending fork 2 of `008_docs_system`; expect one co
 | `pr.ts` | PR creation, as you |
 | `issues.ts` | Issue creation, as the bot (ADR-001 D5) |
 | `sync.ts` | comment fetch + state append, as the bot |
-| `loop.ts` | rank / dismiss / respond, the judgment write path |
+| `loop.ts` | rank / dismiss / respond, the comment judgment write path |
+| `triage.ts` | open-PR fact scan + PR-level `merge`/`close`/`needs-review` triage |
 | `linear.ts` | the best-effort PR → Linear issue link, called from `pr.ts` |
 | `lib.ts` | identity, `gh`/`git` wrappers, paths, frontmatter |
 | `state.ts` | the `state.yaml` reader/writer |
