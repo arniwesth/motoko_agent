@@ -547,6 +547,10 @@ export function buildChildEnv(
     // `sessionIdentity()` honours an inherited MOTOKO_SESSION_ID, which is what the eval-harness
     // adapter sets and what a `--resume` of an existing session needs.
     MOTOKO_SESSION_ID: sessionIdentity(),
+    // OpenRouter session affinity (AILANG ≥ the release after v0.54.6 sends it as
+    // x-session-id): one session stays on one upstream host. Without it OpenRouter
+    // load-balanced a single session across three GLM hosts (2026-10-12).
+    OPENROUTER_SESSION_ID: process.env.OPENROUTER_SESSION_ID ?? sessionIdentity(),
     // THE RESUME COUNT, D5 again: `0` on a fresh spawn, incremented on every `--resume` spawn. The
     // child reads it AMBIENTLY in `rpc.run_with_config` (`rpc.ail:217`) rather than through a
     // `ports.env_get`, because five DST fixtures pin the exact key set the policy init reads and a
@@ -634,6 +638,18 @@ export function buildChildEnv(
   }
   if (process.env.AILANG_STDLIB_PATH) {
     childEnv.AILANG_STDLIB_PATH = process.env.AILANG_STDLIB_PATH;
+  }
+  // The rig GPU lease, forwarded only when present.
+  //
+  // A shared local-model box can put an admission gateway in front of ollama
+  // that serves long requests only to the holder of its rig lock. The holder's
+  // token is exported as AILANG_RIG_LEASE, and ailang's own HTTP clients attach
+  // it (as X-Rig-Lease, loopback hosts only) to every model call. The model
+  // call is made by the AILANG runtime, a CHILD of this process, and this is an
+  // allowlist: without this line the token is dropped, every local-model step
+  // is refused with 423 while the lock is held, and nothing else changes.
+  if (process.env.AILANG_RIG_LEASE) {
+    childEnv.AILANG_RIG_LEASE = process.env.AILANG_RIG_LEASE;
   }
   if (process.env.MOTOKO_OTEL && process.env.MOTOKO_OTEL.trim() !== "") {
     childEnv.MOTOKO_OTEL = process.env.MOTOKO_OTEL;
