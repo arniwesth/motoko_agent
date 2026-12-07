@@ -2,7 +2,7 @@ module scripts/dst/long_qwen_compaction_dst
 
 import std/ai (Message, StepResult, ToolCall, AIError, StreamChunk)
 import std/io (println, exit)
-import std/json (Json, jo, kv, js, ja)
+import std/json (Json, jo, kv, js, ja, get, getInt)
 import std/list (length)
 import std/option (None)
 import std/result (Result, Ok, Err)
@@ -29,6 +29,7 @@ import src/core/phase_vocab (
   LedgerEvent,
   ProviderCallPrepared,
   ProviderResult,
+  StateDelta,
   CompactionExhausted,
   ErrorEvent,
   RunSummary,
@@ -582,11 +583,15 @@ func run_strict() -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process
 }
 
 func compaction_ai_hook() -> FixtureHooks ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace} {
+  compaction_ai_hook_keep(600)
+}
+
+func compaction_ai_hook_keep(keep_tokens: int) -> FixtureHooks ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace} {
   let cfg: CompactionAiConfig = {
     model: qwen_model,
     threshold_pct: 60,
     keep_recent: 8,
-    keep_recent_tokens: 600,
+    keep_recent_tokens: keep_tokens,
     min_relief_pct: 5,
     rate_limit_enabled: false,
     min_gap_steps: 3,
@@ -1013,6 +1018,7 @@ func scenario_multiple_compactions() -> Result[(), ScenarioFailure] ! {AI, Clock
       else if not applied_stages_have_dispatch_success(records, records) then Err({ failed_invariant: "each applied compaction_ai stage has same-step ProviderCallPrepared then ProviderResult", trace: s.projection })
       else if s.prepared < s.applied then Err({ failed_invariant: "each compaction reaches provider_call_prepared", trace: s.projection })
       else if s.provider_results < s.prepared then Err({ failed_invariant: "each prepared provider call has ProviderResult", trace: s.projection })
+      else if length(artifact_survival_failures(records, -1, empty_ext_artifacts())) > 0 then Err({ failed_invariant: "compaction_ai artifact written at step N is persisted at step N", trace: artifact_survival_failures(records, -1, empty_ext_artifacts()) })
       else {
         let _ = println("long_qwen_counts applied=${show(s.applied)} rejected=${show(s.rejected)} prepared=${show(s.prepared)} provider_results=${show(s.provider_results)} projection_records=${show(length(s.projection))}");
         ok_or_failure(s.final_count >= 25, "persisted history grows through tool loop", s.projection)
@@ -1481,6 +1487,150 @@ func scenario_terminal_observations() -> Result[(), ScenarioFailure] ! {AI, FS, 
   )
 }
 
+-- ---------------------------------------------------------------------------
+-- ARTIFACT SURVIVAL ACROSS THE CHAIN (#351).
+--
+-- `compaction_ai` keeps its rolling summary in `artifacts`, and the chain hands
+-- each stage's artifacts to the next. Until #351 every stage was shown the
+-- STEP-START artifacts, so `compaction_structural` -- which passes
+-- `ctx.artifacts` through on every tier -- wrote that snapshot back over the
+-- summary `compaction_ai` had just returned. A 428-step omlx session lost its
+-- cache on every step where both compactors applied and reused a step-35 summary
+-- for ~390 steps.
+--
+-- `multiple_compactions` had this exact registry and passed on the broken code,
+-- for two reasons this section closes:
+--
+--   1. Nothing checked the round trip. Counting `TraceStageApplied` records is
+--      satisfied by a compactor whose output is thrown away a stage later. The
+--      invariant below reads what the session PERSISTED: every step where
+--      `compaction_ai` applies must end with a `state_delta` whose artifacts say
+--      `compaction_ai.last_ran_step == step`.
+--
+--   2. The bug needs BOTH compactors to apply in one step, and the fixture never
+--      got there: each fold left usage at 61%, under the structural 70% tier, so
+--      `compaction_structural` passed through (and a pass-through keeps the
+--      threaded artifacts). `ai_artifact_survives_structural` keeps more recent
+--      tokens so a fold leaves usage above that tier, and asserts the regime was
+--      reached -- a scenario that drifts out of it fails instead of passing
+--      vacuously.
+-- ---------------------------------------------------------------------------
+
+func persisted_last_ran_step(artifacts: Json) -> int {
+  match get(artifacts, "compaction_ai") {
+    None => -1,
+    Some(node) => match getInt(node, "last_ran_step") { None => -1, Some(step) => step }
+  }
+}
+
+-- Walk the trace in order. `pending` is the step whose `compaction_ai` stage
+-- applied and whose `state_delta` has not been seen yet (-1: none). `artifacts`
+-- is the persisted value so far: `state_delta` inlines it only when it changed.
+func artifact_survival_failures(records: [LedgerRecord], pending: int, artifacts: Json) -> [string] {
+  match records {
+    [] => if pending >= 0 then ["step=${show(pending)} compaction_ai applied but no state_delta followed"] else [],
+    r :: rest => match r {
+      CompactionStageRecord(s) =>
+        if s.ext_id == "compaction_ai" then match s.outcome {
+          TraceStageApplied(_) => artifact_survival_failures(rest, s.step, artifacts),
+          _ => artifact_survival_failures(rest, pending, artifacts)
+        }
+        else artifact_survival_failures(rest, pending, artifacts),
+      WireRecord(event) => match event {
+        StateDelta(info) => {
+          let now = match info.ext_artifacts { Some(a) => a, None => artifacts };
+          if pending >= 0 && info.step == pending then {
+            let seen = persisted_last_ran_step(now);
+            let here = if seen == pending then [] else ["step=${show(pending)} compaction_ai applied, persisted last_ran_step=${show(seen)}"];
+            here ++ artifact_survival_failures(rest, -1, now)
+          }
+          else artifact_survival_failures(rest, pending, now)
+        },
+        _ => artifact_survival_failures(rest, pending, artifacts)
+      },
+      _ => artifact_survival_failures(rest, pending, artifacts)
+    }
+  }
+}
+
+-- Steps where `compaction_structural` applied after `compaction_ai` applied in
+-- the same step: the regime in which a pass-through of stale artifacts would
+-- overwrite the fresh cache.
+func both_applied_count(records: [LedgerRecord], ai_step: int) -> int {
+  match records {
+    [] => 0,
+    r :: rest => match r {
+      CompactionStageRecord(s) => match s.outcome {
+        TraceStageApplied(_) =>
+          if s.ext_id == "compaction_ai" then both_applied_count(rest, s.step)
+          else if s.ext_id == "compaction_structural" && s.step == ai_step then 1 + both_applied_count(rest, -1)
+          else both_applied_count(rest, ai_step),
+        _ => both_applied_count(rest, ai_step)
+      },
+      _ => both_applied_count(rest, ai_step)
+    }
+  }
+}
+
+func stage_lines(lines: [string]) -> [string] {
+  match lines {
+    [] => [],
+    l :: rest => if contains(l, "stage step=") then l :: stage_lines(rest) else stage_lines(rest)
+  }
+}
+
+-- Measured 2026-12-07 on this fixture: at 600 (the `multiple_compactions` value)
+-- every fold lands at 61% and structural never applies; at 900 both compactors
+-- apply in 11 steps (1300: 10, 1800: 8). On the pre-#351 runtime this scenario
+-- fails at all 11 (`persisted last_ran_step=-1`: the cache never survived a
+-- step) while `multiple_compactions` still passes.
+func both_apply_keep_tokens() -> int { 900 }
+
+func both_apply_runtime() -> ExtRuntime ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace} {
+  let v: VerificationConfig = { enabled: false, command: "" };
+  let reg: ExtRegistry = { entries: [compaction_ai_hook_keep(both_apply_keep_tokens()), structural_hook(), long_tool_hook()] };
+  { registry: reg, strict_mode: false, verification: v }
+}
+
+func run_both_apply() -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  Session.run_v2_session_traced(
+    both_apply_runtime(),
+    "long qwen compaction dst: both compactors apply",
+    "",
+    budget(),
+    qwen_model,
+    initial_history(),
+    ".",
+    40,
+    false,
+    0,
+    no_rates(),
+    Ported(long_ports(12))
+  )
+}
+
+func scenario_ai_artifact_survives_structural() -> Result[(), ScenarioFailure] ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  let result = run_both_apply();
+  let records = result.trace.records;
+  match result.result {
+    Err(e) => Err({ failed_invariant: "session result is Ok", trace: ["${e.code}: ${e.message}"] ++ stage_lines(projection_records(records)) }),
+    Ok(_) => {
+      let both = both_applied_count(records, -1);
+      let failures = artifact_survival_failures(records, -1, empty_ext_artifacts());
+      if both < 3 then Err({ failed_invariant: "compaction_ai and compaction_structural both apply in one step at least three times", trace: stage_lines(projection_records(records)) })
+      else if length(failures) > 0 then Err({ failed_invariant: "compaction_ai artifact written at step N is persisted at step N", trace: failures })
+      else {
+        let _ = println("ai_artifact_survives_structural both_applied=${show(both)}");
+        Ok(())
+      }
+    }
+  }
+}
+
+func ai_artifact_survives_structural_scenario() -> Scenario {
+  { id: "compaction.ai_artifact_survives_structural", seed: "fixed", run: scenario_ai_artifact_survives_structural }
+}
+
 func multiple_compactions_scenario() -> Scenario {
   { id: "compaction.long_qwen_ai_multiple_compactions", seed: "fixed", run: scenario_multiple_compactions }
 }
@@ -1596,7 +1746,8 @@ export func main() -> () ! {AI, FS, Process, IO, Env, Net, SharedMem, Clock, Str
     output_headroom_real_driver_three_arms_scenario(),
     output_headroom_fail_open_scenario(),
     strict_provider_orphaned_toolcall_scenario(),
-    s12_successor_scenario()
+    s12_successor_scenario(),
+    ai_artifact_survives_structural_scenario()
   ];
   let failed = run_all(scenarios, 0);
   if failed == 0 then println("long_qwen_compaction_dst PASS count=${show(length(scenarios))}")
