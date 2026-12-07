@@ -446,6 +446,7 @@ export func dispatch_budget_plan(rt: ExtRuntime, ctx: ExtCtx, plan: BudgetPlan) 
 -- in a chain replays the first one's world and D1's single home has quietly
 -- become two. `{ ctx | world: world }` is what makes each stage see the current
 -- one — the ctx the caller built is otherwise a snapshot from before the chain.
+-- The threaded `artifacts` are re-seated onto each stage's view the same way.
 --
 -- Every arm below carries `next` through, INCLUDING the rejected-output arm:
 -- a stage whose compaction is thrown away may still have performed effects
@@ -497,7 +498,15 @@ func fold_pre_step_atoms(id: string, caps: [Capability], i: int, base: PureCtx, 
       -- `ai_ctx` is the ABI's constructor for the Compactor row (`ai_step`
       -- only); the re-seat the 7.4 fold wrote as `{ ctx | world: ... }` is now
       -- the constructor's `world` argument.
-      let outcome = f(ai_ctx(base, ports, stamp_holder(world, id)), msgs);
+      --
+      -- `artifacts` IS RE-SEATED THE SAME WAY, for the same reason as the
+      -- world: `base` is `entry_base(ctx, e)`, built from the step's ctx, so its
+      -- `artifacts` are the step-start snapshot. A stage that passes
+      -- `ctx.artifacts` through (compaction_structural, every tier) would hand
+      -- that snapshot back and erase what an earlier stage in this chain just
+      -- wrote -- measured: compaction_ai's summary cache was lost on every step
+      -- both compactors ran. See `later_stage_sees_earlier_stage_artifacts_test`.
+      let outcome = f(ai_ctx({ base | artifacts: artifacts }, ports, stamp_holder(world, id)), msgs);
       let decision = outcome.decision;
       let world1 = outcome.next_state;
       let _ = if is_test_dummy(id) then {
@@ -1091,6 +1100,52 @@ func observed_stage_normalizes_and_preserves_flow_test() -> bool ! {AI, Clock, E
         },
         _ => false
       }
+  }
+
+-- THE ARTIFACTS A STAGE SEES ARE THE CHAIN'S, NOT THE STEP'S. A compactor
+-- that owns nothing in `artifacts` hands back `ctx.artifacts` unchanged
+-- (compaction_structural does, on every tier). When that view was the step-start
+-- snapshot, a later pass-through stage put the snapshot back over what an
+-- earlier stage had just written: compaction_ai's summary cache was dropped on
+-- every step both compactors ran, and a 428-step omlx session reused its step-35
+-- summary for ~390 steps until the payload hit the server's ceiling. Both
+-- placements are pinned: across entries (the profile's shape) and across two
+-- atoms of one entry.
+func artifact_writer(tag: string) -> (AiCtx, [Msg]) -> PreStepOutcome ! {AI, IO, Trace} {
+  func(ctx: AiCtx, msgs: [Msg]) -> PreStepOutcome ! {AI, IO, Trace}  { { decision: {
+    Compacted(msgs ++ [chain_msg("user", "wrote-${tag}")], "W", jo([kv("cache", js(tag))]))
+  }, next_state: ctx.world } }
+}
+
+func artifact_passthrough() -> (AiCtx, [Msg]) -> PreStepOutcome ! {AI, IO, Trace} {
+  func(ctx: AiCtx, msgs: [Msg]) -> PreStepOutcome ! {AI, IO, Trace}  { { decision: {
+    Compacted(msgs, "P", ctx.artifacts)
+  }, next_state: ctx.world } }
+}
+
+func cache_is(artifacts: Json, want: string) -> bool {
+  match get(artifacts, "cache") { Some(v) => match asString(v) { Some(s) => s == want, None => false }, None => false }
+}
+
+func run_artifact_chain(entries: [ExtEntry]) -> Json ! {AI, Clock, IO, Trace} {
+  let v: VerificationConfig = { enabled: false, command: "make check_core" };
+  let rt = { registry: { entries: entries }, strict_mode: false, verification: v };
+  let ctx = { smoke_ctx() | artifacts: jo([kv("cache", js("stale"))]) };
+  dispatch_pre_step_chain(rt, ctx, [chain_msg("user", "seed")]).artifacts
+}
+
+func later_stage_sees_earlier_stage_artifacts_test() -> bool ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace}
+  {
+    let across = run_artifact_chain([
+      chain_base_hook("art_writer", artifact_writer("fresh")),
+      chain_base_hook("art_pass", artifact_passthrough())
+    ]);
+    let within = run_artifact_chain([
+      { id: "art_both", config: jo([]), caps: [Compactor(artifact_writer("fresh")), Compactor(artifact_passthrough())] }
+    ]);
+    -- and the first stage still sees what the step started with
+    let first_sees_start = run_artifact_chain([chain_base_hook("art_pass", artifact_passthrough())]);
+    cache_is(across, "fresh") && cache_is(within, "fresh") && cache_is(first_sees_start, "stale")
   }
 
 func many_fields(n: int) -> [DiagnosticField] {
@@ -1973,6 +2028,7 @@ export func run_effectful_tests() -> () ! {AI, Clock, Env, FS, IO, Net, Process,
   report_effectful_tests("src/core/ext/runtime.ail", [
     ("observed_stage_normalizes_and_preserves_flow_test", observed_stage_normalizes_and_preserves_flow_test()),
     ("dispatch_pre_step_chain_fold_test", dispatch_pre_step_chain_fold_test()),
+    ("later_stage_sees_earlier_stage_artifacts_test", later_stage_sees_earlier_stage_artifacts_test()),
     ("dispatch_smoke_record_hooks", dispatch_smoke_record_hooks()),
     ("dispatch_pending_hook", dispatch_pending_hook()),
     ("second_compactor_atom_is_index_one_test", second_compactor_atom_is_index_one_test()),
