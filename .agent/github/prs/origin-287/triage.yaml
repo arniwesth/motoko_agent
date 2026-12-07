@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 287
+verdict: needs-review
+confidence: high
+reason: "Core cache-aware pricing, 4 Z3-verified substantive contracts, D4 anchors, and CI (7/7) are solid after rebase, but one review finding and one doc pin remain open."
+blockers: "1) Decide fix-now vs follow-up on cache_inclusive_route(model) ignoring provider_base_url (double-counts cache reads on OpenAI-compatible proxies serving claude*/anthropic/*). 2) Refresh stale -- SOURCE pin in src/eval/journal/reader.ail:650 (L746-814 vs L819-878 on main)."
+reviewed_head_sha: 7d01825120fc1da3437d06e07d8806ffb5f2a5e6
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.806Z"

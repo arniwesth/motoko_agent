@@ -1,0 +1,13 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 350
+verdict: merge
+confidence: high
+reason: "Cleanly forwards OPENROUTER_SESSION_ID (defaulting to sessionIdentity()) and conditional AILANG_RIG_LEASE in buildChildEnv with Jest unit tests; verified supported on main's AILANG v1.0.0-rc.4 pin, CI 7/7 pass, disjoint in runtime-process.ts from #266/#287."
+reviewed_head_sha: b84e0023b3ae898812566ae553eb1be2b6281fc1
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.775Z"

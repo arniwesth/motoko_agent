@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 348
+verdict: needs-review
+confidence: high
+reason: "Cleanly implemented model-relay socat sidecar matching ovis-relay hardening (CI 7/7 pass), but it widens sandbox egress by default and lacks host-side Docker verification."
+blockers: "1) Run host-side Docker checks (docker compose config, agent.sh stop && agent.sh, agent.sh check legs 6-8, live curl to model-relay:9931). 2) Operator security sign-off on always-on exposure (including NO_PROXY reachability from in-sandbox Chromium / agent-browser) vs opt-in profile."
+reviewed_head_sha: 954915de006df0d112e29e390d49ec61e52e2c6a
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.813Z"

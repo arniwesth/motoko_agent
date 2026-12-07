@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 216
+verdict: needs-review
+confidence: high
+reason: "Unlanded 021 ADR-002 + PLAN-001 (docs-only despite feat(ext): title, mergeable, CI 8/8 pass) that is explicitly cross-referenced by merged PR #215 (008_docs_system/ADR-001)."
+blockers: "1) Labeled question / outstanding issues; 61d quiet; 0 code written and fork release motoko-agent/herdr-dagr 0.3.1-motoko.1 never cut. 2) Operator call: retitle and merge as accepted docs-only ADR/plan, revive implementation, or shelve."
+reviewed_head_sha: 5a394159d3d8546b10e8ee483c5cc5f8e20f4d3c
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.841Z"

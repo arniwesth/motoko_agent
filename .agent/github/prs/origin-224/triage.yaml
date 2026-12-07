@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 224
+verdict: needs-review
+confidence: high
+reason: "Unlanded, mergeable docs-only explainer for make eval_matrix (013_core_architecture_for_dst/video/ absent on main, CI 8/8 pass), but 62d stale with drifted matrix row counts."
+blockers: "1) Operator call: land as dated 2026-10-06 snapshot, refresh counts (MATRIX.expected.tsv drifted 621 -> 619 rows after de07c2c2/3d21d9d3), or close. 2) Human audio review unfinished (Whisper transcribed 'Make a vowel matrix')."
+reviewed_head_sha: 02f1dcb94785c98c99a97cdeceaefbe9ff230434
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.834Z"

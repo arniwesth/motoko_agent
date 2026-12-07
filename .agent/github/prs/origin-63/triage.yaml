@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 63
+verdict: close
+confidence: high
+reason: "169d stale conflicting draft (-2075 behind) modifying deleted src/tui/test/path-guard.test.ts (e0eedc8a) and duplicating #64's moved agent_loop_v2.ail commit 78ba31e3."
+blockers: "Salvage (bug STILL LIVE on main): rg ENOENT error-masking in src/tui/src/scratchpad/loopback.ts:96-104 (plus loopback.test.ts ripgrepAvailable guard)."
+reviewed_head_sha: ef37441d2fd42269fa5bd2bbf4de813b3d005ff3
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.866Z"

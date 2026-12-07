@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 56
+verdict: close
+confidence: high
+reason: "168d stale empty-body conflicting draft (-2081 behind) with ABI v2.2 / AILANG 0.18 motoko-ext-autoresearch incompatible with main (ABI v8.0 / AILANG 1.0) and deleted scripts/smoke_v2_compaction_ai_registry.ail; superseded by DST-RSI projects (014, 015, 032, 042)."
+blockers: "Salvage note (superset of #35/#37): keep branch ref if papers/ledger.md or C benchmark fixtures (benchmarks/fixtures/autoresearch_*) are ever wanted."
+reviewed_head_sha: 533b4e32f1573f48dd39abb63dd912628910bf5b
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.872Z"

@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 64
+verdict: close
+confidence: high
+reason: "168d stale conflicting draft (-2075 behind) patching src/core/agent_loop_v2.ail where tool_messages_to_result_jsons moved to src/core/session.ail:2018 (898ada6a/8d77fc8a)."
+blockers: "Salvage (bug STILL LIVE on main): WriteFile/EditFile diff rendering fails because session.ail:2025 reads stdout while tool_dispatch_adapter.ail:134,143 emits diff; fix cleanly in src/tui/src/ui.ts:3455,3480 via payload?.diff."
+reviewed_head_sha: cd7608eb7f8ae2d9ff9e30a0f72643c4388e0990
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.860Z"

@@ -1,0 +1,14 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 248
+verdict: needs-review
+confidence: medium
+reason: "Unsuperseded 040_llm_test_value preregistration and scorer (mergeable, CI 7/7 pass), but 59d stale (-499 behind) with outdated references and sample-size feasibility concerns."
+blockers: "1) Operator decision: run/archive project 040 or close. 2) Fill missing Changes & Predicted outcome template sections. 3) Update stale ref to merged PR #227 and reconcile 80-task sample requirement with #339's finding of far fewer cleanly reverting fix commits."
+reviewed_head_sha: 53a0752b6165ce20f88445d20f5b3bbbdd19626a
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.827Z"

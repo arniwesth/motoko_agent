@@ -1,0 +1,13 @@
+# PR-level triage disposition. Written by `make pr_triage_set`.
+#
+# Scan only adds facts; only explicit triage calls change judgments (ADR-001 D3).
+# Verdicts: merge | close | needs-review | pending.
+# `reason` is mandatory for merge, close, and needs-review.
+repo: arniwesth/motoko_agent
+pr: 266
+verdict: merge
+confidence: high
+reason: "Cleanly forwards AILANG_OLLAMA_V1_STREAM, AILANG_OLLAMA_IDLE_TIMEOUT_SEC, and AILANG_OLLAMA_TTFT_TIMEOUT_SEC with unit tests; every finding from motoko-agent's Oct 16 review is resolved in commit 02defab4 and on AILANG v1.0.0-rc.4, CI 7/7 pass, disjoint from #350/#287."
+reviewed_head_sha: 02defab43f79930333cc820a5fb781cfa92e26b9
+reviewed_main_sha: 589bb3d8c6caa797feb7b8e54d2b3ed21740bea8
+reviewed_at: "2026-12-07T19:21:06.783Z"
