@@ -2,7 +2,7 @@ module scripts/dst/long_qwen_compaction_dst
 
 import std/ai (Message, StepResult, ToolCall, AIError, StreamChunk)
 import std/io (println, exit)
-import std/json (Json, jo, kv, js, ja, get, getInt)
+import std/json (Json, jo, kv, js, ja, get, getInt, encode)
 import std/list (length)
 import std/option (None)
 import std/result (Result, Ok, Err)
@@ -388,9 +388,17 @@ func runtime_hooks() -> ExtRuntime ! {AI, Clock, Env, FS, IO, Net, Process, Shar
 }
 
 func long_ports(max_tools: int) -> Ports ! {AI, IO, Trace} {
+  long_ports_with(max_tools, true)
+}
+
+-- `summarizer_ok == false` answers every summarizer prompt with an empty
+-- completion, the shape a local server gave when the summary request did not
+-- fit (session_1796669649308 run r0.1: `reason_class=empty_response`).
+func long_ports_with(max_tools: int, summarizer_ok: bool) -> Ports ! {AI, IO, Trace} {
   let model_step = func(state: WorldState, model: string, msgs: [Message], _offer: ToolOffer, on_chunk: (StreamChunk) -> () ! {IO})
     -> ProviderExchange ! {AI, IO, Trace} {
-    { emissions: [], result: routed_step(max_tools, model, msgs, on_chunk), next_state: state }
+    let result = if not summarizer_ok && is_summarizer_prompt(msgs) then Ok(step_result("", [], "stop")) else routed_step(max_tools, model, msgs, on_chunk);
+    { emissions: [], result: result, next_state: state }
   };
   let base = ports_shape_probe(model_step);
   -- WI-D3 added `file_read`. This site rebuilds the record FIELD BY FIELD rather
@@ -1627,6 +1635,63 @@ func scenario_ai_artifact_survives_structural() -> Result[(), ScenarioFailure] !
   }
 }
 
+-- A follow-up turn: the conversation loop starts a fresh run from the last
+-- run's final history plus the operator's message. Its summarizer always comes
+-- back empty, so compaction_ai can apply at the follow-up's first step only by
+-- reusing the rolling summary the first turn left in `ext_artifacts`.
+func run_follow_up(first: TracedSessionResult, carry: Session.TurnCarry) -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  Session.run_v2_session_follow_up_traced(
+    long_runtime(),
+    "long qwen compaction dst: follow-up turn",
+    "",
+    budget(),
+    qwen_model,
+    first.final.history ++ [msg("user", "Follow-up turn: report where the tool loop ended.")],
+    ".",
+    40,
+    false,
+    0,
+    no_rates(),
+    Ported(long_ports_with(12, false)),
+    carry
+  )
+}
+
+func ai_applied_at(records: [LedgerRecord], step: int) -> bool {
+  match records {
+    [] => false,
+    r :: rest => match r {
+      CompactionStageRecord(s) => match s.outcome {
+        TraceStageApplied(_) => if s.ext_id == "compaction_ai" && s.step == step then true else ai_applied_at(rest, step),
+        _ => ai_applied_at(rest, step)
+      },
+      _ => ai_applied_at(rest, step)
+    }
+  }
+}
+
+func scenario_follow_up_turn_keeps_artifacts() -> Result[(), ScenarioFailure] ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  let first = run_long();
+  let cached = persisted_last_ran_step(first.final.ext_artifacts);
+  if not run_is_ok(first) then Err({ failed_invariant: "first turn is Ok", trace: stage_lines(projection_records(first.trace.records)) })
+  else if cached < 0 then Err({ failed_invariant: "first turn ends with a compaction_ai cache in ext_artifacts", trace: [encode(first.final.ext_artifacts)] })
+  else {
+    let carried = run_follow_up(first, Session.turn_carry_of_final(first.final));
+    let control = run_follow_up(first, Session.empty_turn_carry());
+    if not run_is_ok(carried) then Err({ failed_invariant: "follow-up turn is Ok", trace: stage_lines(projection_records(carried.trace.records)) })
+    else if ai_applied_at(control.trace.records, 0) then Err({ failed_invariant: "control: without the carry, the failing summarizer keeps compaction_ai from applying at step 0", trace: stage_lines(projection_records(control.trace.records)) })
+    else if not ai_applied_at(carried.trace.records, 0) then Err({ failed_invariant: "follow-up turn reuses the first turn's compaction_ai cache at step 0", trace: stage_lines(projection_records(carried.trace.records)) })
+    else {
+      let _ = println("follow_up_turn_keeps_artifacts first_turn_last_ran_step=${show(cached)} history=${show(length(first.final.history))}");
+      Ok(())
+    }
+  }
+}
+
+func follow_up_turn_keeps_artifacts_scenario() -> Scenario {
+  { id: "compaction.follow_up_turn_keeps_artifacts", seed: "fixed", run: scenario_follow_up_turn_keeps_artifacts }
+}
+
 func ai_artifact_survives_structural_scenario() -> Scenario {
   { id: "compaction.ai_artifact_survives_structural", seed: "fixed", run: scenario_ai_artifact_survives_structural }
 }
@@ -1747,7 +1812,8 @@ export func main() -> () ! {AI, FS, Process, IO, Env, Net, SharedMem, Clock, Str
     output_headroom_fail_open_scenario(),
     strict_provider_orphaned_toolcall_scenario(),
     s12_successor_scenario(),
-    ai_artifact_survives_structural_scenario()
+    ai_artifact_survives_structural_scenario(),
+    follow_up_turn_keeps_artifacts_scenario()
   ];
   let failed = run_all(scenarios, 0);
   if failed == 0 then println("long_qwen_compaction_dst PASS count=${show(length(scenarios))}")

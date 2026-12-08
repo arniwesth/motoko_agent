@@ -978,13 +978,53 @@ func c2_step_state(st: C2LoopState) -> Result[StepState, string] {
 -- type-checks cleanly and its only symptom is `duration_ms: 0` — which is why
 -- `world_state_probe` asserts the clock advances rather than only that it is
 -- reproducible. A frozen clock is perfectly reproducible.
+-- What one run hands the next fresh run of the same conversation, beside its
+-- history and counts: the two `FinalState` fields a message seed used to drop.
+export type TurnCarry = { ext_artifacts: Json, telemetry: TokenTelemetry }
+
+-- contracts: BLOCKED — its result holds `Json`, which the Z3 fragment does not encode.
+export pure func empty_turn_carry() -> TurnCarry {
+  { ext_artifacts: jo([]), telemetry: ext_token_telemetry({ last_input_tokens: 0, last_output_tokens: 0, last_estimated_input_tokens: 0 }) }
+}
+
+-- The contract pins the telemetry it copies; `ext_artifacts` is `Json`, which
+-- the Z3 fragment does not encode, so the DST scenario
+-- `compaction.follow_up_turn_keeps_artifacts` is what covers that field.
+export pure func turn_carry_of_final(f: FinalState) -> TurnCarry
+  ensures { result.telemetry.last_input_tokens == f.telemetry.last_input_tokens
+         && result.telemetry.last_estimated_input_tokens == f.telemetry.last_estimated_input_tokens }
+{
+  { ext_artifacts: f.ext_artifacts, telemetry: f.telemetry }
+}
+
+-- A session resumed from its journal: the fold already carried both fields
+-- across every `run_started` (`journal.fold_entry`), so the plan holds them.
+pure func plan_turn_carry(plan: ResumePlan) -> TurnCarry
+  ensures { result.telemetry.last_input_tokens == plan.telemetry.last_input_tokens
+         && result.telemetry.last_estimated_input_tokens == plan.telemetry.last_estimated_input_tokens }
+{
+  { ext_artifacts: plan.ext_artifacts, telemetry: plan.telemetry }
+}
+
 func c2_initial_state_with_counts(history: [Message], provider: PortedProvider, world: WorldState, prior_counts: RuntimeStatusCounts) -> C2LoopState {
+  c2_initial_state_carrying(history, provider, world, prior_counts, empty_turn_carry())
+}
+
+-- A follow-up turn's run is a fresh run of the SAME conversation, so it starts
+-- from what the previous run left in `ext_artifacts` and `telemetry`, exactly as
+-- `c2_state_from_continuation` does for a resumed one and as `journal.fold_entry`
+-- does across `run_started`. Starting it from `jo([])` threw away
+-- compaction_ai's rolling summary at every turn boundary: the next run had to
+-- summarize the whole conversation in one call, and on a long session that call
+-- does not fit (session_1796669649308, run r0.1: 84 steps, every summary failed,
+-- context grew from 91k to 128k tokens until the provider returned nothing).
+func c2_initial_state_carrying(history: [Message], provider: PortedProvider, world: WorldState, prior_counts: RuntimeStatusCounts, carry: TurnCarry) -> C2LoopState {
   {
     msgs: history,
     step_idx: 0,
     totals: zero_totals(),
-    ext_artifacts: jo([]),
-    telemetry: { last_input_tokens: 0, last_output_tokens: 0, last_estimated_input_tokens: 0 },
+    ext_artifacts: carry.ext_artifacts,
+    telemetry: loop_token_telemetry(carry.telemetry),
     provider: provider.ports,
     world_state: world,
     pending_tool_calls: [],
@@ -3785,7 +3825,7 @@ func run_v2_from_messages_traced_with_policy_and_counts(
   provider: PortedProvider,
   prior_counts: RuntimeStatusCounts
 ) -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
-  run_v2_from_messages_traced_with_identity(rt, task, env_url, budget, policy, model, history, workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, prior_counts, None)
+  run_v2_from_messages_traced_with_identity(rt, task, env_url, budget, policy, model, history, workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, prior_counts, empty_turn_carry(), None)
 }
 
 -- ADR-003 v6.1 D6: the two ways a traced run's loop state is seeded, as ONE
@@ -3798,7 +3838,8 @@ func run_v2_from_messages_traced_with_policy_and_counts(
 -- sources of truth for the same two values.
 type C2MessageSeed = {
   history: [Message],
-  prior_counts: RuntimeStatusCounts
+  prior_counts: RuntimeStatusCounts,
+  carry: TurnCarry
 }
 
 type C2Seed = SeedMessages(C2MessageSeed) | SeedContinuation(Continuation) | SeedParked({ continuation: Continuation, open_waits: [WaitDescriptor] }) -- SeedParked: PLAN-003 P4 Part 3, `c2_state_from_parked` below the resume block
@@ -3839,7 +3880,7 @@ func run_v2_traced_from_seed(
     None => default_run_identity(session_id)
   };
   let seeded = match seed {
-    SeedMessages(m) => c2_initial_state_with_counts(m.history, provider, started_world, m.prior_counts),
+    SeedMessages(m) => c2_initial_state_carrying(m.history, provider, started_world, m.prior_counts, m.carry),
     SeedContinuation(c) => c2_state_from_continuation(c, provider, started_world), SeedParked(s) => c2_state_from_parked(s, provider, started_world)
   };
   -- ADR-003 v6.1 D2: `HistorySeeded`, ONCE PER TRACED RUN, HERE — after the
@@ -3946,9 +3987,10 @@ func run_v2_from_messages_traced_with_identity(
   cost_rates: CostRates,
   provider: PortedProvider,
   prior_counts: RuntimeStatusCounts,
+  carry: TurnCarry,
   requested_identity: Option[RunIdentity]
 ) -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
-  run_v2_traced_from_seed(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, requested_identity, SeedMessages({ history: history, prior_counts: prior_counts }))
+  run_v2_traced_from_seed(rt, task, env_url, budget, policy, model, workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, requested_identity, SeedMessages({ history: history, prior_counts: prior_counts, carry: carry }))
 }
 
 export func run_v2_session_traced(
@@ -3970,6 +4012,32 @@ export func run_v2_session_traced(
   let pp = ported_provider(rt, provider);
   let init = session_policy_init(pp.ports, pp.world, model, step_budget, max_cost_millicents, cost_rates);
   run_v2_from_messages_traced_with_policy(rt, task, env_url, budget, init.policy, model, history, workdir, ohmy_pi, max_cost_millicents, cost_rates, { pp | world: init.next_state })
+}
+
+-- `run_v2_session_traced` for a FOLLOW-UP turn: the run the conversation loop
+-- starts when the operator writes again after a run completed. `history` is the
+-- previous run's final history plus the new user message, and `carry` is
+-- `turn_carry_of_final` of that run. It reaches the seed through the same
+-- `run_v2_from_messages_traced_with_identity` the loop calls, so a DST of this
+-- entry exercises the loop's seed and not a copy of it.
+export func run_v2_session_follow_up_traced(
+  rt: ExtRuntime,
+  task: string,
+  env_url: string,
+  budget: BudgetPlan,
+  model: string,
+  history: [Message],
+  workdir: string,
+  step_budget: int,
+  ohmy_pi: bool,
+  max_cost_millicents: int,
+  cost_rates: CostRates,
+  provider: StepProvider,
+  carry: TurnCarry
+) -> TracedSessionResult ! {AI, Clock, Env, FS, IO, Net, Process, SharedMem, Stream, Trace, Rand} {
+  let pp = ported_provider(rt, provider);
+  let init = session_policy_init(pp.ports, pp.world, model, step_budget, max_cost_millicents, cost_rates);
+  run_v2_from_messages_traced_with_identity(rt, task, env_url, budget, init.policy, model, history, workdir, ohmy_pi, max_cost_millicents, cost_rates, { pp | world: init.next_state }, zero_runtime_status_counts(), carry, None)
 }
 
 func run_v2_from_messages_with_policy(
@@ -4252,6 +4320,11 @@ func conversation_loop_v2_with_policy(
   provider: PortedProvider,
   session_id: string,
   prior_counts: RuntimeStatusCounts,
+  -- What the last COMPLETED run left that the next fresh run must start from:
+  -- `ext_artifacts` (compaction_ai's rolling summary lives there) and
+  -- `telemetry`. A held continuation carries its own copy; this one is for the
+  -- `None` arm, which starts the next run from a message seed. See `TurnCarry`.
+  carry: TurnCarry,
   -- ADR-003 v6.1 D6, the in-process half. `suspended` is the continuation the
   -- last traced run carried out; while it is `Some` the loop is holding a live
   -- run's state between turns and the operator is NOT locked out — the whole
@@ -4296,7 +4369,7 @@ func conversation_loop_v2_with_policy(
   let raw = readLine();
   if raw == "" then ()
   else match decode(raw) {
-    Err(_) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, suspended, run_ordinal, task, profile, resume_count),
+    Err(_) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, carry, suspended, run_ordinal, task, profile, resume_count),
     Ok(obj) => {
       let cmd_type = msg_get_str(obj, "type");
       if cmd_type == "abort" || cmd_type == "exit" then ()
@@ -4318,7 +4391,7 @@ func conversation_loop_v2_with_policy(
         -- ADR-003 D6: the HELD continuation's model is rewritten too, so a
         -- `continue` after a `/model` runs under the model the operator just
         -- chose. The run ordinal does NOT advance: no traced run happened.
-        conversation_loop_v2_with_policy(rt, env_url, budget, next_policy, new_model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, continuation_with_model(suspended, new_model), run_ordinal, task, profile, resume_count)
+        conversation_loop_v2_with_policy(rt, env_url, budget, next_policy, new_model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, carry, continuation_with_model(suspended, new_model), run_ordinal, task, profile, resume_count)
       }
       else if cmd_type == "restart" then {
         -- Emit session_suspend event and exit cleanly; TUI will respawn.
@@ -4403,7 +4476,7 @@ func conversation_loop_v2_with_policy(
         -- both fold the run's counts into the loop's running total.
         let traced = match suspended {
           Some(c) => run_v2_from_continuation_traced(rt, policy, workdir, provider, identity, { c | history: c.history ++ [user_msg] }),
-          None => run_v2_from_messages_traced_with_identity(rt, content, env_url, budget, policy, model, history ++ [user_msg], workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, prior_counts, Some(identity))
+          None => run_v2_from_messages_traced_with_identity(rt, content, env_url, budget, policy, model, history ++ [user_msg], workdir, ohmy_pi, max_cost_millicents, cost_rates, provider, prior_counts, carry, Some(identity))
         };
         -- PLAN-002 W5(a)/(c): the manifest's witnessed `env_read` opens the
         -- between-turn frame at `traced.world`'s ordinal (turn N's `final`), and
@@ -4433,14 +4506,14 @@ func conversation_loop_v2_with_policy(
           -- loop's: while a continuation is held it is the authority on what
           -- the conversation contains, and copying its history back into the
           -- loop's parameter would make two homes for one fact.
-          Some(next_c) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, Some(next_c), next_ordinal, task, profile, resume_count),
+          Some(next_c) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, carry, Some(next_c), next_ordinal, task, profile, resume_count),
           None =>
             match traced.result {
               -- The run completed, so the suspension is CONSUMED and the loop's
               -- history becomes the finished run's — which, on the resume arm,
               -- is the exhausted turn's messages plus everything the resumed
               -- run added. That is the repair, observable.
-              Ok(updated_history) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, updated_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, None, next_ordinal, task, profile, resume_count),
+              Ok(updated_history) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, updated_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, turn_carry_of_final(traced.final), None, next_ordinal, task, profile, resume_count),
               -- PLAN-002 W4 Part 5 (§8.7): a mid-park cancel is matched BEFORE the
               -- generic error. The run already recorded `WakeReceived(Aborted)`;
               -- the loop now takes today's exit for the command that cancelled
@@ -4451,12 +4524,12 @@ func conversation_loop_v2_with_policy(
                   code: e.code,
                   message: e.message
                 }));
-                conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, None, next_ordinal, task, profile, resume_count)
+                conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, carry, None, next_ordinal, task, profile, resume_count)
               }
             }
         }
       }
-      else conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, suspended, run_ordinal, task, profile, resume_count)
+      else conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, provider, session_id, prior_counts, carry, suspended, run_ordinal, task, profile, resume_count)
     }
   }
   }
@@ -4606,7 +4679,7 @@ export func conversation_loop_v2(
   -- nothing held, ordinal 0, no task, no profile, resume count 0. The live
   -- launcher does not come through here — `run_v2_with_conversation` below is
   -- the one `rpc.run_with_config` calls, and it has all five.
-  conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, { live_provider | world: init.next_state }, session_id, zero_runtime_status_counts(), None, 0, "", "", 0)
+  conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, model, history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, { live_provider | world: init.next_state }, session_id, zero_runtime_status_counts(), empty_turn_carry(), None, 0, "", "", 0)
 }
 
 -- M8 combined entry point: runs the initial task via run_v2, then enters
@@ -4664,7 +4737,7 @@ export func run_v2_with_conversation(
   -- task-conditional and both built exactly once. This stays as the guard for
   -- direct callers (tests, harnesses) that hand an empty task straight in.
   if task == "" then
-    conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, zero_runtime_status_counts(), None, initial_ordinal, task, profile, resume_count)
+    conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, zero_runtime_status_counts(), empty_turn_carry(), None, initial_ordinal, task, profile, resume_count)
   else {
   -- THE FIRST `Some` CALLER (PLAN-003 §0.7). It goes through
   -- `run_v2_from_messages_traced_with_identity` rather than
@@ -4689,7 +4762,7 @@ export func run_v2_with_conversation(
     mode: "v2",
     run_id: initial_identity.run_id
   }));
-  let initial_traced = run_v2_from_messages_traced_with_identity(rt, task, env_url, budget, policy, model, initial_messages, workdir, ohmy_pi, max_cost_millicents, cost_rates, started_provider, zero_runtime_status_counts(), Some(initial_identity));
+  let initial_traced = run_v2_from_messages_traced_with_identity(rt, task, env_url, budget, policy, model, initial_messages, workdir, ohmy_pi, max_cost_millicents, cost_rates, started_provider, zero_runtime_status_counts(), empty_turn_carry(), Some(initial_identity));
   let _ = publish_turn_exit_manifest(rt, task, model, workdir, env_url, budget, started_provider.ports, session_id, initial_traced.trace, initial_traced.world);
   let initial_counts = runtime_status_counts(initial_traced.trace);
   let next_ordinal = next_run_ordinal(initial_ordinal);
@@ -4722,11 +4795,11 @@ export func run_v2_with_conversation(
       -- P1 Part 5: the loop now HOLDS `c`. The operator's next `user_message`
       -- appends to the exhausted run's history and resumes from it, which is
       -- the whole of ADR-003 D6's in-process half.
-      conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, live_provider, session_id, initial_counts, Some(c), next_ordinal, task, profile, resume_count)
+      conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, live_provider, session_id, initial_counts, empty_turn_carry(), Some(c), next_ordinal, task, profile, resume_count)
     },
     None =>
       match initial_traced.result {
-        Ok(final_history) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, final_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, initial_counts, None, next_ordinal, task, profile, resume_count),
+        Ok(final_history) => conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, final_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, initial_counts, turn_carry_of_final(initial_traced.final), None, next_ordinal, task, profile, resume_count),
         -- PLAN-002 W4 Part 5 (§8.7): as in the loop's `user_message` arm.
         Err(e) => if e.code == "ParkCancelled" then park_cancelled_exit(session_id, e.message) else {
           let _ = ledger_emit(session_id, ErrorEvent({
@@ -4734,7 +4807,7 @@ export func run_v2_with_conversation(
             code: e.code,
             message: e.message
           }));
-          conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, live_provider, session_id, initial_counts, None, next_ordinal, task, profile, resume_count)
+          conversation_loop_v2_with_policy(rt, env_url, budget, policy, model, initial_messages, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, live_provider, session_id, initial_counts, empty_turn_carry(), None, next_ordinal, task, profile, resume_count)
         }
       }
   }
@@ -4826,12 +4899,12 @@ export func run_v2_resume_with_conversation(
         -- A dropped reply: between turns with the folded history, the re-issued
         -- park journaled and open for the next resume to re-observe. No
         -- re-issue loop — no step budget exists outside a run to bound one.
-        None => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, woken, session_id, plan.cumulative, None, initial_ordinal, plan.boot.task, profile, resume_count),
+        None => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, woken, session_id, plan.cumulative, plan_turn_carry(plan), None, initial_ordinal, plan.boot.task, profile, resume_count),
         Some(wake) => match wake.outcome {
           -- `Aborted` opens no run: the park was cancelled, the journal closed
           -- it (`open:wake:aborted`), and the host is idle between turns. No
           -- traced run happened, so the ordinal does not advance (D5).
-          Aborted => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, woken, session_id, plan.cumulative, None, initial_ordinal, plan.boot.task, profile, resume_count),
+          Aborted => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, woken, session_id, plan.cumulative, plan_turn_carry(plan), None, initial_ordinal, plan.boot.task, profile, resume_count),
           -- Every other outcome opens the run, and what follows it is the
           -- `user_message` arm's tail: the exit manifest, the next world, the
           -- counts, the ordinal, and `suspended` matched before `result`.
@@ -4842,17 +4915,17 @@ export func run_v2_resume_with_conversation(
             let next_counts = runtime_status_counts_add(plan.cumulative, runtime_status_counts(traced.trace));
             let next_ordinal = next_run_ordinal(initial_ordinal);
             match traced.suspended {
-              Some(c) => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, Some(c), next_ordinal, plan.boot.task, profile, resume_count),
+              Some(c) => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, plan_turn_carry(plan), Some(c), next_ordinal, plan.boot.task, profile, resume_count),
               None =>
                 match traced.result {
-                  Ok(updated_history) => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, updated_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, None, next_ordinal, plan.boot.task, profile, resume_count),
+                  Ok(updated_history) => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, updated_history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, turn_carry_of_final(traced.final), None, next_ordinal, plan.boot.task, profile, resume_count),
                   Err(e) => if e.code == "ParkCancelled" then park_cancelled_exit(session_id, e.message) else {
                     let _ = ledger_emit(session_id, ErrorEvent({
                       source: "agent_loop_v2",
                       code: e.code,
                       message: e.message
                     }));
-                    conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, None, next_ordinal, plan.boot.task, profile, resume_count)
+                    conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, next_provider, session_id, next_counts, plan_turn_carry(plan), None, next_ordinal, plan.boot.task, profile, resume_count)
                   }
                 }
             }
@@ -4860,7 +4933,7 @@ export func run_v2_resume_with_conversation(
         }
       }
     },
-    _ => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, plan.cumulative, plan.suspended, initial_ordinal, plan.boot.task, profile, resume_count)
+    _ => conversation_loop_v2_with_policy(rt, env_url, budget, init.policy, plan.model, plan.history, workdir, step_budget, ohmy_pi, max_cost_millicents, cost_rates, started_provider, session_id, plan.cumulative, plan_turn_carry(plan), plan.suspended, initial_ordinal, plan.boot.task, profile, resume_count)
   }
 }
 
