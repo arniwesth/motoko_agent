@@ -124,8 +124,18 @@ pure func test_stream_retry_policy() -> bool
 -- request it refused, which it refuses before the stream with a status. A
 -- request the server can never answer fails again on every retry and ends at
 -- `agent.max_retries`, as any persistent retryable failure does.
--- contracts: SKIPPED — returns a sum holding std/ai records, which the Z3 fragment does not encode.
-export pure func failure_reported_as_answer(r: Result[StepResult, AIError]) -> Result[StepResult, AIError] {
+--
+-- The contract fences the four ways this could stop doing its job, and none of
+-- them restates the body: a step that says it failed never comes back as an
+-- answer; one that does not is never turned into a failure; what such a step
+-- becomes is retryable; and an error is never turned into an answer, nor its
+-- retryable flag changed, so `should_retry_stream_error` decides as before.
+export pure func failure_reported_as_answer(r: Result[StepResult, AIError]) -> Result[StepResult, AIError]
+  ensures { (match result { Ok(t) => t.finish_reason != "error", Err(_) => true })
+            && (match r { Ok(s) => s.finish_reason == "error" || (match result { Ok(_) => true, Err(_) => false }), Err(_) => true })
+            && (match r { Ok(_) => (match result { Ok(_) => true, Err(f) => f.retryable }), Err(_) => true })
+            && (match r { Err(e) => (match result { Err(f) => f.retryable == e.retryable, Ok(_) => false }), Ok(_) => true }) }
+  {
   match r {
     Ok(s) => if s.finish_reason == "error" then Err(in_band_stream_error()) else Ok(s),
     Err(e) => Err(e)
@@ -133,9 +143,12 @@ export pure func failure_reported_as_answer(r: Result[StepResult, AIError]) -> R
 }
 
 -- The error a failure reported as an answer becomes. The message says what
--- the run saw, because the server's own words did not reach it.
--- contracts: SKIPPED — returns a std/ai record, which the Z3 fragment does not encode.
-export pure func in_band_stream_error() -> AIError {
+-- the run saw, because the server's own words did not reach it. The contract
+-- holds what the retry arm and the run's error depend on: it is retryable, and
+-- it says something.
+export pure func in_band_stream_error() -> AIError
+  ensures { result.retryable && result.message != "" }
+  {
   { code: "StreamError",
     message: "the model provider ended the stream with an error (finish_reason \"error\") and sent no message",
     retryable: true }
