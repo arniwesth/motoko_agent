@@ -311,6 +311,29 @@ in_container() {
       fail "leg7: the proxy FORWARDED to a CGNAT/private address (100.100.100.100 -> HTTP ${pcode}) — the private-CIDR deny is missing from squid.conf"
     fi
   fi
+
+  # leg 8 — model-relay, the one host port the agent reaches (docker-compose.yml, README "A model server on
+  # the host"). Asserted: if the relay is in the stack, the agent bypasses the proxy for it, or every request
+  # is refused as private and the relay looks broken. Reported only: whether a server answers behind it,
+  # because the operator may simply not be running one.
+  if ! getent hosts model-relay >/dev/null 2>&1; then
+    info "leg8: model-relay does not resolve — the stack predates it; agent.sh stop, then start again"
+  else
+    if [[ ",${NO_PROXY:-}," == *",model-relay,"* && ",${no_proxy:-}," == *",model-relay,"* ]]; then
+      pass "leg8: model-relay is in NO_PROXY and no_proxy, so the agent reaches it directly"
+    else
+      fail "leg8: model-relay is missing from NO_PROXY or no_proxy — requests to it go to the proxy, which refuses it as private"
+    fi
+    if command -v curl >/dev/null 2>&1; then
+      local mcode
+      mcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --noproxy '*' http://model-relay:9931/v1/models 2>/dev/null)"
+      if [[ "$mcode" =~ ^[2-4][0-9][0-9]$ ]]; then
+        info "leg8: a server answers behind model-relay (/v1/models -> HTTP ${mcode})"
+      else
+        info "leg8: nothing answers behind model-relay (got '${mcode:-no response}') — no server on the host port, or it listens on loopback only"
+      fi
+    fi
+  fi
 }
 
 # ----------------------------------------------------------------------------------------------------------
