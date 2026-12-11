@@ -1158,6 +1158,29 @@ func w2_blank_candidate_goes_to_empty_stop_guard_scenario() -> Scenario {
   { id: "phase_c.c2.w2_blank_candidate_goes_to_empty_stop_guard", seed: "fixed", run: scenario_w2_blank_candidate_goes_to_empty_stop_guard }
 }
 
+-- #349: a step that comes back `Ok` with no text and `finish_reason: "error"`
+-- is the provider failing in-band, not a blank candidate. With
+-- `empty_stop_guard` registered it must still never reach the guard: four in
+-- a row are retried up to `agent.max_retries` (3 here, `default_stream_retry`)
+-- and end the run with an error that says what happened, and the guard sends
+-- nothing. With `c2_loop` reading `exchange.result` directly again, the guard
+-- sends its "You returned an empty response" and the run ends with no error.
+func scenario_w2_in_band_error_never_reaches_empty_stop_guard() -> Result[(), ScenarioFailure] ! {AI, FS, Process, IO, Env, Net, SharedMem, Clock, Stream, Trace, Rand} {
+  let failed = { prose_step("") | finish_reason: "error" };
+  let traced = w2_run(w2_rt([guard_hook()]), 12, [failed, failed, failed, failed, prose_step("done")]);
+  let records = traced.trace.records;
+  let err = match traced.result { Err(e) => e.message, Ok(_) => "" };
+  w2_checks("w2 #349", [
+    { name: "no ExtSolverFeedback: a failed provider call is not the model's to fix", ok: w2_count_event(records, "ext_solver_feedback") == 0, detail: "feedback=${show(w2_count_event(records, "ext_solver_feedback"))}" },
+    { name: "three stream_error_retry events, then the limit", ok: w2_count_event(records, "stream_error_retry") == 3, detail: "retries=${show(w2_count_event(records, "stream_error_retry"))}" },
+    { name: "the run ends with an error that says the provider failed", ok: contains(err, "finish_reason \"error\"") && contains(err, "agent.max_retries"), detail: "error=\"${err}\"" }
+  ])
+}
+
+func w2_in_band_error_never_reaches_empty_stop_guard_scenario() -> Scenario {
+  { id: "phase_c.c2.w2_in_band_error_never_reaches_empty_stop_guard", seed: "fixed", run: scenario_w2_in_band_error_never_reaches_empty_stop_guard }
+}
+
 export func main() -> () ! {IO, AI, Clock, Env, FS, Net, Process, SharedMem, Stream, Trace, Rand} {
   let scenarios = [
     decision_record_append_name_round_trip_scenario(),
@@ -1179,7 +1202,8 @@ export func main() -> () ! {IO, AI, Clock, Env, FS, Net, Process, SharedMem, Str
 	    progress_contract_allowed_compaction_passes_scenario(),
 	    progress_contract_no_contract_passes_scenario(),
 	    step_budget_suspends_with_history_scenario(),
-	    w2_blank_candidate_goes_to_empty_stop_guard_scenario()
+	    w2_blank_candidate_goes_to_empty_stop_guard_scenario(),
+	    w2_in_band_error_never_reaches_empty_stop_guard_scenario()
 	  ];
   let failed = run_all(scenarios, 0);
   if failed == 0 then

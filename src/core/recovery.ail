@@ -5,6 +5,8 @@
 
 module src/core/recovery
 
+import std/ai (StepResult, AIError)
+
 -- Retry a failed model stream only when the provider marked the error
 -- retryable (transient: timeout / connection / rate-limit / 5xx). A
 -- non-retryable error (ProtocolError, ContextLength, SchemaValidation,
@@ -102,4 +104,87 @@ pure func test_stream_retry_policy() -> bool
       && not should_retry_stream_error(true, true, 1)
       && not should_retry_stream_error(true, false, 4)
       && not should_retry_stream_error(false, true, 4)
+  }
+
+-- A FAILURE REPORTED AS AN ANSWER (#349). An OpenAI-compatible server can open
+-- a stream with HTTP 200 and then send an error chunk where the answer should
+-- be. AILANG v1.0.0-rc.4 returns that step as `Ok`, with no text and
+-- `finish_reason: "error"`, and drops the server's message
+-- (sunholo-data/ailang#2663). Taken as an answer it is an empty reply: the
+-- retry rule above never runs, the empty-stop guard asks the model to fix
+-- something it never saw, and the run ends as a stop with no error.
+--
+-- So `session.c2_loop` reads every model step through this, and a step that
+-- says it failed becomes the failure it reports. From there it takes the road
+-- of any `Err`: the wait, `agent.max_retries`, then `TermProviderFailure`,
+-- whose message now says what happened. Anything else passes unchanged.
+--
+-- Retryable, because an in-band error chunk is how a server reports its own
+-- trouble once a stream is open (a 5xx, a 503, an overloaded backend), not a
+-- request it refused, which it refuses before the stream with a status. A
+-- request the server can never answer fails again on every retry and ends at
+-- `agent.max_retries`, as any persistent retryable failure does.
+--
+-- The contract fences the four ways this could stop doing its job, and none of
+-- them restates the body: a step that says it failed never comes back as an
+-- answer; one that does not is never turned into a failure; what such a step
+-- becomes is retryable; and an error is never turned into an answer, nor its
+-- retryable flag changed, so `should_retry_stream_error` decides as before.
+export pure func failure_reported_as_answer(r: Result[StepResult, AIError]) -> Result[StepResult, AIError]
+  ensures { (match result { Ok(t) => t.finish_reason != "error", Err(_) => true })
+            && (match r { Ok(s) => s.finish_reason == "error" || (match result { Ok(_) => true, Err(_) => false }), Err(_) => true })
+            && (match r { Ok(_) => (match result { Ok(_) => true, Err(f) => f.retryable }), Err(_) => true })
+            && (match r { Err(e) => (match result { Err(f) => f.retryable == e.retryable, Ok(_) => false }), Ok(_) => true }) }
+  {
+  match r {
+    Ok(s) => if s.finish_reason == "error" then Err(in_band_stream_error()) else Ok(s),
+    Err(e) => Err(e)
+  }
+}
+
+-- The error a failure reported as an answer becomes. The message says what
+-- the run saw, because the server's own words did not reach it. The contract
+-- holds what the retry arm and the run's error depend on: it is retryable, and
+-- it says something.
+export pure func in_band_stream_error() -> AIError
+  ensures { result.retryable && result.message != "" }
+  {
+  { code: "StreamError",
+    message: "the model provider ended the stream with an error (finish_reason \"error\") and sent no message",
+    retryable: true }
+}
+
+pure func answer_with_finish(finish_reason: string, content: string) -> Result[StepResult, AIError] {
+  Ok({ message: { role: "assistant", content: content, tool_calls: [], tool_call_id: "", media: [] },
+       tool_calls: [], finish_reason: finish_reason, input_tokens: 0, output_tokens: 0,
+       cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
+}
+
+pure func test_failure_reported_as_answer() -> bool
+  tests [((), true)]
+  {
+    -- the failure the stream reported, with or without text before it
+    (match failure_reported_as_answer(answer_with_finish("error", "")) {
+       Err(e) => e.retryable && e.code == "StreamError" && e.message != "",
+       Ok(_) => false })
+      && (match failure_reported_as_answer(answer_with_finish("error", "partial")) {
+            Err(e) => e.retryable,
+            Ok(_) => false })
+      -- answers pass unchanged, an empty one included
+      && (match failure_reported_as_answer(answer_with_finish("stop", "done")) {
+            Ok(s) => s.finish_reason == "stop" && s.message.content == "done",
+            Err(_) => false })
+      && (match failure_reported_as_answer(answer_with_finish("tool_calls", "")) {
+            Ok(s) => s.finish_reason == "tool_calls",
+            Err(_) => false })
+      && (match failure_reported_as_answer(answer_with_finish("length", "")) {
+            Ok(s) => s.finish_reason == "length",
+            Err(_) => false })
+      && (match failure_reported_as_answer(answer_with_finish("", "")) {
+            Ok(_) => true,
+            Err(_) => false })
+      -- an error passes unchanged, retryable or not
+      && (match failure_reported_as_answer(Err({ code: "ContextLength", message: "too long", retryable: false })) {
+            Err(e) => e.code == "ContextLength" && not e.retryable && e.message == "too long",
+            Ok(_) => false })
   }

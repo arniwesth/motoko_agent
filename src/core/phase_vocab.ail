@@ -441,9 +441,9 @@ export type StreamRetry = {
   retry_cap_ms: int
 }
 
--- The policy of a run nothing configured: the values `config.load_agent` gives
--- the three keys when a profile leaves them out. The live launcher passes the
--- profile's (`rpc.run_with_config`); every other entry point runs on these.
+-- The policy of every entry point but the live launcher, which passes the profile's (`rpc.run_with_config`;
+-- a profile without the keys gets `config.load_agent`'s more patient 8, 2000, 60000). DST probes, the depth
+-- canary and the seeded fixtures are pinned to these, and a scripted fault needs no patience.
 --
 -- The contract does not restate the three numbers. It fences what a default
 -- must not become: one that never retries, one that retries at once, or one

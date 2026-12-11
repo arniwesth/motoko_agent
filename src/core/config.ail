@@ -340,9 +340,15 @@ func load_agent(core: Json) -> AgentConfig {
     workdir: json_string(a, "workdir", "."),
     max_steps: json_int(a, "max_steps", 50),
     step_delay_ms: json_int(a, "step_delay_ms", 0),
-    max_retries: json_int(a, "max_retries", 3),
-    retry_base_ms: json_int(a, "retry_base_ms", 1000),
-    retry_cap_ms: json_int(a, "retry_cap_ms", 30000),
+    -- A profile that leaves these out waits 2, 4, 8, 16, 32, then 60 s, and gives
+    -- up after the eighth retry in a row: about four minutes in all, long enough
+    -- for a rate limit or a restarting gateway to clear. The old defaults, 3,
+    -- 1000 and 30000, gave up after seven seconds. Every tracked profile still
+    -- sets those three values itself, so none of them changes here. Deterministic
+    -- runs keep the short policy (`phase_vocab.default_stream_retry`).
+    max_retries: json_int(a, "max_retries", 8),
+    retry_base_ms: json_int(a, "retry_base_ms", 2000),
+    retry_cap_ms: json_int(a, "retry_cap_ms", 60000),
     semi_formal_verifier_mode: json_bool(a, "semi_formal_verifier_mode", json_bool(object_at(core, "verification"), "semi_formal", false)),
     system_prompt: json_string(a, "system_prompt", ""),
     openai_base_url: json_string(a, "openai_base_url", ""),

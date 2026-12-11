@@ -191,7 +191,7 @@ import src/core/test/stub_step (StepProvider, dispatch_step, LiveAI, Scripted, S
 import src/core/step_machine (decide)
 import src/core/model_phase (phase_from_result)
 import src/core/hook_phase (stage_record)
-import src/core/recovery (should_retry_stream_error, stream_retry_delay_ms)
+import src/core/recovery (should_retry_stream_error, stream_retry_delay_ms, failure_reported_as_answer)
 import src/core/tool_phase (resolve_approval, execute_allowed_tool_call, dispatch_tool_entries_with_builtin, ToolDispatchDone, ToolDispatchPending)
 import src/core/ports (ParkRequest, WakeInput, WakeOutcome, wake_outcome_id, wake_outcome_detail, wake_outcome_of, Settled, Lost, OperatorInput, TimedOut, HostError, Aborted, ScriptedStep, ApprovalAllowed, ApprovalDenied, Ports, PortedProvider, WorldState, empty_world_state, context_reader_of, PathKind, PathMissing, PathFile, PathDir, EnvRead, ClockRead, ToolExec, RequestWitness, ToolFailed, NoTools) import src/core/world_ordinal (advance, request_class_id) -- PLAN-001 P2 Part 1: the request classes and their one writer, joined onto this line so the five clock anchors do not move. WI-D18: PathKind crosses the ABI boundary in `ext_ports_of` and the translation is an exhaustive match, not a string. 031 P1.1: `ToolFailed` imported BY NAME -- ABI 8.0's `ObservedToolOutcome` declares a `ToolFailed` too, and on v0.33.0 an unimported constructor resolves to the EARLIEST import's (the ABI's, line 48); a named import binds ports' (evidence/P1.1/ctor_collision/)
 
@@ -3540,7 +3540,7 @@ func c2_loop(
               -- The stream deltas sit between the prepared event and whatever
               -- the outcome produces, which is when they actually happened.
               let stepped = witness(session_id, c2_trace_wire_events(ledger_append(ledger_append(trace_after_stages, WireRecord(start_event)), WireRecord(prepared_event)), stream_events), exchange.next_state); let trace_after_call = stepped.trace;
-              match exchange.result {
+              match failure_reported_as_answer(exchange.result) { -- #349: an `Ok` whose finish_reason is "error" is the provider failing in-band; it takes this `Err` arm (`recovery.failure_reported_as_answer`). Line-count neutral (S18).
                 Err(e) => {
                   let end_event = ThinkingStreamEnd({ step: step_idx, stream_id: stream_id, status: "errored" });
                   let _ = ledger_emit(session_id, end_event);
