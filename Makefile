@@ -1653,6 +1653,11 @@ fault_catalogue:
 # this target and terminal_trace run the suite through
 # scripts/ailang_test_named_skips.sh, which pins that one skip by name.
 PHASE_VOCAB_PINNED_SKIPS := canonical_media_part_property_1
+# session.ail has two of the same kind, from #357: the contracts on turn_carry_of_final
+# and plan_turn_carry take journal.ail's FinalState and ResumePlan. terminal_trace
+# ran that suite bare, so from #357 on it exited 1 on the two skips alone and the
+# heavy DST job was red on main.
+SESSION_PINNED_SKIPS := turn_carry_of_final_property_1 plan_turn_carry_property_1
 .PHONY: event_vocabulary
 event_vocabulary:
 	@set -eu; \
@@ -2622,7 +2627,7 @@ terminal_trace:
 	fi; \
 	ailang test src/core/dst_result.ail > /dev/null; echo "  ✓ src/core/dst_result.ail"; \
 	scripts/ailang_test_named_skips.sh src/core/phase_vocab.ail $(PHASE_VOCAB_PINNED_SKIPS); \
-	ailang test src/core/session.ail > /dev/null && echo "  ✓ src/core/session.ail"
+	scripts/ailang_test_named_skips.sh src/core/session.ail $(SESSION_PINNED_SKIPS)
 
 # Driver full-loop coverage (WI-A16). These seven smoke scripts exercise the v2
 # driver loop end-to-end and, until this target existed, ran in no make target
