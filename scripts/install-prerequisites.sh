@@ -43,6 +43,11 @@ NODE_MIN_MAJOR=18
 OMNIGRAPH_MIN_VERSION="0.3.0"
 AILANG_REF="v1.0.0-rc.4"
 AILANG_MIN_VERSION="1.0.0-rc.4"
+# Pin context-mode to 1.x: v2.x raised the Node floor to >=24.15.0 (breaking
+# Debian's Node 22.x), turned `context-mode doctor` into a host-agent audit
+# that exits 1 whenever unrelated CLIs like codex/claude aren't configured, and
+# requires `--agent <id>` on the MCP server (breaking scripts/context-mode-mcp-call.mjs).
+CONTEXT_MODE_VERSION="1.0.169"
 DUCKDB_VERSION="1.1.3"
 # Ubuntu noble's universe carries gh 2.45.0 and will for the life of the release.
 # The PR ops pipeline (.agent/projects/016_github_ops/) needs newer: `gh api
@@ -114,12 +119,7 @@ install_lean_scratchpad() {
     log_ok "elan already installed"
   fi
   export PATH="$HOME/.elan/bin:$PATH"
-  if ! grep -qF '.elan/bin' "$HOME/.bashrc" 2>/dev/null; then
-    echo 'export PATH="$HOME/.elan/bin:$PATH"' >> "$HOME/.bashrc"
-  fi
-  if ! grep -qF '.elan/bin' "$HOME/.profile" 2>/dev/null; then
-    echo 'export PATH="$HOME/.elan/bin:$PATH"' >> "$HOME/.profile"
-  fi
+  persist_path_export '.elan/bin' 'export PATH="$HOME/.elan/bin:$PATH"'
 
   local repl_dir="$HOME/.local/share/lean-repl"
   if [[ -d "$repl_dir/.git" ]]; then
@@ -288,9 +288,44 @@ gh_version_ok() {
   [[ -n "$ver" ]] && version_ge "$ver" "$GH_MIN_VERSION"
 }
 
+context_mode_installed_version() {
+  local bin
+  bin="$(command -v context-mode 2>/dev/null || true)"
+  [[ -n "$bin" ]] || return 0
+  node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const real = fs.realpathSync(process.argv[1]);
+    const pkg = path.join(path.dirname(real), "package.json");
+    if (fs.existsSync(pkg)) {
+      const v = JSON.parse(fs.readFileSync(pkg, "utf8")).version;
+      if (typeof v === "string") console.log(v);
+    }
+  ' "$bin" 2>/dev/null || true
+}
+
+context_mode_probe() {
+  local bin
+  bin="$(command -v context-mode 2>/dev/null || true)"
+  [[ -n "$bin" ]] || return 1
+  local bridge="${PROJECT_ROOT}/scripts/context-mode-mcp-call.mjs"
+  if [[ -f "$bridge" ]]; then
+    # Exercise the exact stdio MCP path Motoko uses rather than `context-mode doctor`,
+    # which in v2 audits unrelated host agents and fails whenever they aren't set up.
+    node "$bridge" --context-mode-bin "$bin" --tool ctx_doctor --args-json '{}' --timeout-ms 15000
+  else
+    "$bin" doctor < /dev/null
+  fi
+}
+
 context_mode_ok() {
   if ! command -v context-mode &>/dev/null; then return 1; fi
-  context-mode doctor &>/dev/null
+  local ver
+  ver="$(context_mode_installed_version)"
+  if [[ -n "$ver" && "$ver" != 1.* ]]; then
+    return 1
+  fi
+  context_mode_probe &>/dev/null
 }
 
 omnigraph_version_ok() {
@@ -300,14 +335,25 @@ omnigraph_version_ok() {
   [[ -n "$ver" ]] && version_ge "$ver" "$OMNIGRAPH_MIN_VERSION"
 }
 
+persist_path_export() {
+  local needle="$1" line="$2"
+  local rcfiles=("$HOME/.bashrc" "$HOME/.profile")
+  # macOS defaults to zsh, which ignores .bashrc and .profile. Write both
+  # .zprofile (login shells, including `zsh -lc`) and .zshrc (interactive).
+  if [[ "${OS:-}" == "macos" || "${SHELL:-}" == */zsh ]]; then
+    rcfiles+=("$HOME/.zprofile" "$HOME/.zshrc")
+  fi
+  local rcfile
+  for rcfile in "${rcfiles[@]}"; do
+    if ! grep -qF "$needle" "$rcfile" 2>/dev/null; then
+      echo "$line" >> "$rcfile"
+    fi
+  done
+}
+
 ensure_user_local_bin_on_path() {
   mkdir -p "$HOME/.local/bin"
-  if ! grep -qF '.local/bin' "$HOME/.bashrc" 2>/dev/null; then
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
-  fi
-  if ! grep -qF '.local/bin' "$HOME/.profile" 2>/dev/null; then
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.profile"
-  fi
+  persist_path_export '.local/bin' 'export PATH="$HOME/.local/bin:$PATH"'
   export PATH="$HOME/.local/bin:$PATH"
   # GitHub Actions gives every `run:` step a fresh non-interactive shell, which
   # reads neither .bashrc nor .profile, so the two lines above reach nothing but
@@ -340,6 +386,7 @@ install_apt_packages() {
     python3-pandas
     python3-scipy
     python3-sklearn
+    ripgrep
     z3
   )
   local missing=()
@@ -392,7 +439,11 @@ install_chdb() {
 
   log_info "Installing chDB with pip for the current user (~712 MB installed footprint)..."
   python3 -m pip install --user --break-system-packages chdb
-  log_ok "chDB installed"
+  if chdb_ok; then
+    log_ok "chDB installed"
+  else
+    log_warn "chDB package installed, but 'import chdb' failed under $(python3 --version 2>&1) (native wheel may not yet support this Python version)"
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -409,7 +460,7 @@ install_brew_packages() {
     log_ok "Homebrew already installed"
   fi
 
-  for pkg in git curl z3; do
+  for pkg in git curl z3 ripgrep; do
     if brew list "$pkg" &>/dev/null; then
       log_ok "$pkg already installed"
     else
@@ -605,17 +656,25 @@ install_context_mode() {
   ensure_user_local_bin_on_path
 
   if context_mode_ok; then
-    log_ok "context-mode already installed at $(command -v context-mode)"
+    log_ok "context-mode $(context_mode_installed_version) already installed at $(command -v context-mode)"
     return
   fi
 
-  log_info "Installing context-mode from npm into ~/.local/bin..."
-  npm_config_prefix="$HOME/.local" npm install -g context-mode
-
-  if context_mode_ok; then
-    log_ok "context-mode installed at $(command -v context-mode)"
+  local cur_ver=""
+  cur_ver="$(context_mode_installed_version)"
+  if [[ -n "$cur_ver" && "$cur_ver" != 1.* ]]; then
+    log_warn "context-mode ${cur_ver} found (Motoko requires 1.x) — installing pinned context-mode@${CONTEXT_MODE_VERSION}..."
   else
-    die "context-mode install completed but 'context-mode doctor' failed. Check Node.js/npm output above."
+    log_info "Installing context-mode@${CONTEXT_MODE_VERSION} from npm into ~/.local/bin..."
+  fi
+  npm_config_prefix="$HOME/.local" npm install -g "context-mode@${CONTEXT_MODE_VERSION}"
+
+  local probe_out=""
+  if probe_out="$(context_mode_probe 2>&1)"; then
+    log_ok "context-mode $(context_mode_installed_version) installed at $(command -v context-mode)"
+  else
+    echo "$probe_out" >&2
+    die "context-mode@${CONTEXT_MODE_VERSION} install completed but the MCP health probe failed. Check output above."
   fi
 }
 
@@ -653,6 +712,8 @@ ailang_version_ok() {
 
 install_ailang() {
   log_header "AILANG runtime"
+  ensure_user_local_bin_on_path
+
   if ailang_version_ok; then
     log_ok "ailang $(ailang --version 2>/dev/null | head -1) already installed (>= ${AILANG_MIN_VERSION})"
     return
@@ -663,8 +724,6 @@ install_ailang() {
     cur_ver="$(ailang --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n1 || echo "unknown")"
     log_warn "ailang ${cur_ver} found but < ${AILANG_MIN_VERSION} required — upgrading..."
   fi
-
-  ensure_user_local_bin_on_path
 
   local ailang_src="$HOME/.local/share/ailang"
   log_info "Cloning AILANG ($AILANG_REF) from github.com/sunholo-data/ailang..."
@@ -678,16 +737,22 @@ install_ailang() {
   fi
 
   log_info "Building ailang..."
-  local _ver _commit _build_time _ldflags
+  local _ver _commit _build_time _ldflags tmp_bin
   _ver="$(git -C "$ailang_src" describe --tags --always --dirty 2>/dev/null || echo "$AILANG_REF")"
   _commit="$(git -C "$ailang_src" rev-parse HEAD 2>/dev/null || echo "unknown")"
   _build_time="$(date -u '+%Y-%m-%d_%H:%M:%S')"
   _ldflags="-X github.com/sunholo-data/ailang/internal/version.Version=${_ver}"
   _ldflags="${_ldflags} -X github.com/sunholo-data/ailang/internal/version.Commit=${_commit}"
   _ldflags="${_ldflags} -X github.com/sunholo-data/ailang/internal/version.BuildTime=${_build_time}"
-  (cd "$ailang_src" && go build -ldflags "$_ldflags" ./cmd/ailang)
-  cp "$ailang_src/ailang" "$HOME/.local/bin/ailang"
-  chmod +x "$HOME/.local/bin/ailang"
+  # Build to a temp file beside the target and atomically rename into place so
+  # we neither pollute $ailang_src nor hit ETXTBSY when replacing a running binary.
+  tmp_bin="$(mktemp "$HOME/.local/bin/.ailang.XXXXXX")"
+  if ! (cd "$ailang_src" && go build -ldflags "$_ldflags" -o "$tmp_bin" ./cmd/ailang); then
+    rm -f "$tmp_bin"
+    die "go build ./cmd/ailang failed"
+  fi
+  chmod +x "$tmp_bin"
+  mv -f "$tmp_bin" "$HOME/.local/bin/ailang"
 
   if ailang_version_ok; then
     log_ok "ailang installed: $(ailang --version 2>/dev/null | head -1)"
@@ -741,12 +806,7 @@ install_omnigraph() {
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
   fi
   export PATH="$HOME/.cargo/bin:$PATH"
-  if ! grep -qF '.cargo/bin' "$HOME/.bashrc" 2>/dev/null; then
-    echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$HOME/.bashrc"
-  fi
-  if ! grep -qF '.cargo/bin' "$HOME/.profile" 2>/dev/null; then
-    echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$HOME/.profile"
-  fi
+  persist_path_export '.cargo/bin' 'export PATH="$HOME/.cargo/bin:$PATH"'
 
   local src_dir="/opt/omnigraph-src"
   if [[ ! -d "$src_dir/.git" ]]; then
@@ -818,6 +878,8 @@ main() {
   install_go
   install_bun
   install_node
+  install_ailang
+  install_bun_deps
   install_duckdb
   install_gh
   if [[ "$OS" == "debian" ]]; then
@@ -825,8 +887,6 @@ main() {
   fi
   install_chdb
   install_context_mode
-  install_bun_deps
-  install_ailang
   install_lean_scratchpad
   install_omnigraph
   print_summary

@@ -20,7 +20,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { systemPromptForWorkspace, materializeSystemPromptArg } from "./system-prompt.js";
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 import { renderBanner } from "./banner-runtime.js";
 import { applyTerminalTheme, setTheme, THEME_NAMES } from "./theme.js";
 import { startEnvServer } from "./env-server.js";
@@ -725,7 +725,7 @@ function printVersionInfo(pkgVersion: string, projectRoot: string): void {
     const ailangBin = (process.env.AILANG_BIN && process.env.AILANG_BIN.trim() !== "")
       ? process.env.AILANG_BIN
       : "ailang";
-    const raw = execSync(`${ailangBin} --version`, { timeout: 5000 }).toString().trim();
+    const raw = execFileSync(ailangBin, ["--version"], { timeout: 5000 }).toString().trim();
     const m = raw.match(/^Built:\s+(.*)$/m);
     if (m) ailangBuilt = m[1].trim();
   } catch {}
@@ -824,11 +824,16 @@ async function main(): Promise<void> {
   const openaiBaseUrl = envOrProfileString("OPENAI_BASE_URL", profileAgent.openaiBaseUrl);
   const aiOptionsJson = envOrProfileString("MOTOKO_AI_OPTIONS_JSON", profileAgent.aiOptionsJson);
 
+  const ailangBin = (process.env.AILANG_BIN && process.env.AILANG_BIN.trim() !== "")
+    ? process.env.AILANG_BIN
+    : "ailang";
+
   let brainVersion = "unknown";
   try {
-    brainVersion = execSync(
-      "ailang run --entry print_version --caps IO src/core/version.ail | tail -1",
-      // env: process.env is REQUIRED — bun's execSync does not propagate
+    const out = execFileSync(
+      ailangBin,
+      ["run", "--entry", "print_version", "--caps", "IO", "src/core/version.ail"],
+      // env: process.env is REQUIRED — bun's execFileSync does not propagate
       // runtime-mutated process.env to children, only the snapshot captured at
       // process start. synthesizeClickStackOtelHeaders() sets
       // OTEL_EXPORTER_OTLP_HEADERS at runtime, so without this the probe runs
@@ -836,6 +841,8 @@ async function main(): Promise<void> {
       // with `401 ... missing or empty authorization header` on every launch.
       { cwd: projectRoot, timeout: 15000, env: process.env },
     ).toString().trim();
+    const lastLine = out.split(/\r?\n/).pop()?.trim() ?? "";
+    if (lastLine !== "") brainVersion = lastLine;
   } catch {
     // Runtime not available (ailang not on PATH, etc.) — banner shows "unknown".
   }
@@ -844,10 +851,7 @@ async function main(): Promise<void> {
   let ailangVersion = "unknown";
   let ailangRelease = "";
   try {
-    const ailangBin = (process.env.AILANG_BIN && process.env.AILANG_BIN.trim() !== "")
-      ? process.env.AILANG_BIN
-      : "ailang";
-    const raw = execSync(`${ailangBin} --version`, { timeout: 5000 }).toString().trim();
+    const raw = execFileSync(ailangBin, ["--version"], { timeout: 5000 }).toString().trim();
     // Look for "Built:  YYYY-MM-DD_HH:MM:SS"
     const m = raw.match(/^Built:\s+(.*)$/m);
     if (m) ailangVersion = m[1].trim();
