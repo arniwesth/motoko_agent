@@ -12,10 +12,14 @@ import std/ai (Message)
 import std/string (length)
 import std/list (foldl)
 
--- Token estimate for [Message]: sum all content-field lengths, divide by 4.
+-- Token estimate for [Message]: sum content and tool-call payload lengths, divide by 4.
 -- contracts: SKIPPED — uses foldl (Z3 fragment requires non-higher-order)
 export pure func estimate_tokens_messages(msgs: [Message]) -> int {
-  let total = foldl(\acc m. acc + length(m.content), 0, msgs);
+  let total = foldl(
+    \acc m. acc + length(m.content) + foldl(\t c. t + length(c.name) + length(c.arguments), 0, m.tool_calls),
+    0,
+    msgs
+  );
   (total + 3) / 4
 }
 
@@ -159,4 +163,18 @@ func usage_percent_with_explicit_limit() -> bool
     usage_percent_with_limit([
       { role: "user", content: "abcd", tool_calls: [], tool_call_id: "", media: [] }
     ], 10) == 10
+  }
+
+func estimate_tokens_counts_tool_calls() -> bool
+  tests [((), true)]
+  {
+    estimate_tokens_messages([
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ id: "c1", name: "WriteFile", arguments: "{\"path\":\"a.py\",\"content\":\"0123456789\"}" }],
+        tool_call_id: "",
+        media: []
+      }
+    ]) == (length("WriteFile") + length("{\"path\":\"a.py\",\"content\":\"0123456789\"}") + 3) / 4
   }

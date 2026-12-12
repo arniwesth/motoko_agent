@@ -180,10 +180,11 @@ func headroom_call(id: string) -> ToolCall {
   { id: id, name: "HeadroomFixture", arguments: "{}" }
 }
 
--- Before structural compaction this segment is exactly 208,980 char/4 tokens.
--- Only the older of the two tool messages can move. The floor tier rewrites it
--- to 26 tokens, yielding a 207,239-token repinned payload: 79% of 262,144 and
--- only 54,905 tokens of response headroom.
+-- Before structural compaction this segment is exactly 208,989 char/4 tokens
+-- (including the two HeadroomFixture tool-call payloads). Only the older of
+-- the two tool messages can move. The floor tier rewrites it to 26 tokens,
+-- yielding a 207,247-token repinned payload: 79% of 262,144 and only 54,897
+-- tokens of response headroom.
 func headroom_segment() -> [Msg] {
   [
     abi_msg("user", headroom_block(827496)),
@@ -1117,11 +1118,11 @@ func scenario_output_headroom_exact_boundary() -> Result[(), ScenarioFailure] ! 
   let exact_fixture =
     pinned_tokens == 320
       && ext_limit == 261824
-      && segment_tokens == 208980
+      && segment_tokens == 208989
       && ladder == "structural: tier=floor keep_last=1"
-      && input_tokens == 207239
+      && input_tokens == 207247
       && raw_pct == 79
-      && headroom == 54905
+      && headroom == 54897
       && unsafe;
   ok_or_failure(provider_contract && exact_fixture && rejected,
     "unsafe 262144/65536 payload is rejected after the structural floor",
