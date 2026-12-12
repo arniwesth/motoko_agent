@@ -29,6 +29,17 @@ import std/io (println, exit)
 -- instead of `std/ai.Message` (the fields it reads are the same: `content`). The
 -- two copies are held equal by a parity probe (031 P1.2c evidence), not by an
 -- import; a change to the core's calibration must be made in both.
+func tool_calls_chars(calls: [ToolCall], acc: int) -> int {
+  match calls {
+    [] => acc,
+    c :: rest => tool_calls_chars(rest, acc + string_length(c.name) + string_length(c.arguments))
+  }
+}
+
+func msg_chars(m: Msg) -> int {
+  string_length(m.content) + tool_calls_chars(m.tool_calls, 0)
+}
+
 func estimate_tokens_msgs(msgs: [Msg]) -> int {
   (sum_content_lengths(msgs, 0) + 3) / 4
 }
@@ -36,7 +47,7 @@ func estimate_tokens_msgs(msgs: [Msg]) -> int {
 func sum_content_lengths(msgs: [Msg], acc: int) -> int {
   match msgs {
     [] => acc,
-    m :: rest => sum_content_lengths(rest, acc + string_length(m.content))
+    m :: rest => sum_content_lengths(rest, acc + msg_chars(m))
   }
 }
 
@@ -66,8 +77,23 @@ func usage_percent(ctx: AiCtx, msgs: [Msg], context_limit: int) -> int {
   )
 }
 
+func bounded_tool_args(args: string) -> string {
+  let max = 400;
+  if string_length(args) <= max then args else "${substring(args, 0, max)}...[truncated]"
+}
+
+func format_tool_calls(calls: [ToolCall]) -> string {
+  match calls {
+    [] => "",
+    c :: [] => "${c.name}(${bounded_tool_args(c.arguments)})",
+    c :: rest => "${c.name}(${bounded_tool_args(c.arguments)}), ${format_tool_calls(rest)}"
+  }
+}
+
 func format_msg(m: Msg) -> string {
-  "[${m.role}] ${m.content}"
+  if list_length(m.tool_calls) == 0 then "[${m.role}] ${m.content}"
+  else if string_length(m.content) == 0 then "[${m.role}] tool_calls: ${format_tool_calls(m.tool_calls)}"
+  else "[${m.role}] ${m.content}\n  tool_calls: ${format_tool_calls(m.tool_calls)}"
 }
 
 func format_msgs_for_summary(msgs: [Msg]) -> string {
@@ -260,7 +286,7 @@ func split_body(body: [Msg], keep_recent: int) -> { old: [Msg], recent: [Msg] } 
   }
 }
 
-func msg_tokens(m: Msg) -> int { (string_length(m.content) + 3) / 4 }
+func msg_tokens(m: Msg) -> int { (msg_chars(m) + 3) / 4 }
 
 func msgs_tokens(msgs: [Msg]) -> int {
   match msgs { [] => 0, m :: rest => msg_tokens(m) + msgs_tokens(rest) }
@@ -522,6 +548,29 @@ func bounded_fold_budget(ctx: AiCtx, body: [Msg], budget: int) -> int {
   }
 }
 
+func take_count_under_cap(msgs: [Msg], cap: int, acc: int) -> int {
+  match msgs {
+    [] => 0,
+    m :: rest => {
+      let next = acc + msg_tokens(m);
+      if next > cap then 0
+      else 1 + take_count_under_cap(rest, cap, next)
+    }
+  }
+}
+
+func split_body_bounded(ctx: AiCtx, body: [Msg], keep_recent: int, budget: int) -> { old: [Msg], recent: [Msg] } {
+  if budget > 0 then split_body_tokens(body, bounded_fold_budget(ctx, body, budget))
+  else {
+    let base = split_body(body, keep_recent);
+    let cap = max_fold_tokens(ctx);
+    if cap > 0 && msgs_tokens(base.old) > cap then {
+      let initial = split_at(body, take_count_under_cap(body, cap, 0));
+      adjust_split_boundary(initial.old, initial.recent)
+    } else base
+  }
+}
+
 -- WI-B2b. Returns the successor beside the decision.
 --
 -- The branches that never call the summarizer return `ctx.world` unchanged —
@@ -532,8 +581,8 @@ func bounded_fold_budget(ctx: AiCtx, body: [Msg], budget: int) -> int {
 -- test in the tree, and silently replays the consumed entries — which is F6
 -- arriving through the error path instead of the happy one.
 func fresh_compaction(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig, pct: int, p: { prefix: [Msg], rest: [Msg] }, budget: int) -> PreStepOutcome ! {AI, IO, Trace} {
-  let eff_budget = bounded_fold_budget(ctx, p.rest, budget);
-  let split_result = if budget > 0 then { prefix: p.prefix, old: split_body_tokens(p.rest, eff_budget).old, recent: split_body_tokens(p.rest, eff_budget).recent } else split_msgs(msgs, cfg.keep_recent);
+  let body_split = split_body_bounded(ctx, p.rest, cfg.keep_recent, budget);
+  let split_result = { prefix: p.prefix, old: body_split.old, recent: body_split.recent };
   if list_length(split_result.old) == 0 then { decision: PassThroughObserved("compaction_ai.no_foldable_prefix", [
     { key: "pct", value: show(pct) },
     { key: "tail_budget", value: show(budget) },
@@ -564,20 +613,22 @@ func fresh_compaction(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig, pct: int
 }
 
 export func compact_with_ai(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig) -> PreStepOutcome ! {AI, IO, Trace} {
-  let pct = usage_percent(ctx, msgs, ctx.context_limit);
-  if pct < cfg.threshold_pct then { decision: PassThrough, next_state: ctx.world }
+  if ctx.context_limit <= 0 then { decision: PassThrough, next_state: ctx.world }
   else {
+    let pct = usage_percent(ctx, msgs, ctx.context_limit);
     let p = split_prefix(msgs);
     let budget = cfg.keep_recent_tokens;
     match rolling_cache(ctx.artifacts) {
       CacheValid(cache) => {
+        -- Once a rolling summary exists, keep applying it even if calibrated
+        -- usage drops below `threshold_pct`; passing through would discard the
+        -- summary, resend the full uncompacted history, and bust prompt caching.
         let tail = drop_msgs(p.rest, cache.boundary_marker);
-        let safety_refresh = ctx.context_limit > 0 && ctx.telemetry.last_input_tokens * 100 / ctx.context_limit >= cfg.hard_override_pct;
+        let safety_refresh = ctx.telemetry.last_input_tokens * 100 / ctx.context_limit >= cfg.hard_override_pct;
         if (budget <= 0 || msgs_tokens(tail) <= budget) && not safety_refresh then
           { decision: finalize_compaction(ctx, msgs, p.prefix, tail, cache.boundary_marker, segment_digest(drop_msgs(p.rest, cache.boundary_marker)), cache.summary, cache.boundary_marker, pct, false), next_state: ctx.world }
         else {
-          let cut_budget = bounded_fold_budget(ctx, tail, budget);
-          let cut = if budget > 0 then split_body_tokens(tail, cut_budget) else split_body(tail, cfg.keep_recent);
+          let cut = split_body_bounded(ctx, tail, cfg.keep_recent, budget);
           if list_length(cut.old) == 0 then
             { decision: finalize_compaction(ctx, msgs, p.prefix, tail, cache.boundary_marker, segment_digest(tail), cache.summary, cache.boundary_marker, pct, false), next_state: ctx.world }
           else {
@@ -595,8 +646,12 @@ export func compact_with_ai(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig) ->
           }
         }
       },
-      CacheAbsent => fresh_compaction(ctx, msgs, cfg, pct, p, budget),
-      CacheMalformed => fresh_compaction(ctx, msgs, cfg, pct, p, budget)
+      CacheAbsent =>
+        if pct < cfg.threshold_pct then { decision: PassThrough, next_state: ctx.world }
+        else fresh_compaction(ctx, msgs, cfg, pct, p, budget),
+      CacheMalformed =>
+        if pct < cfg.threshold_pct then { decision: PassThrough, next_state: ctx.world }
+        else fresh_compaction(ctx, msgs, cfg, pct, p, budget)
     }
   }
 }
@@ -714,6 +769,41 @@ func test_bounded_fold_budget_caps_large_body() -> bool
       && (bounded_fold_budget(ctx_real, big, 120) > 120)
       && (bounded_fold_budget(ctx_tiny, big, 120) == 120)
       && (bounded_fold_budget(ctx_real, [assistant("hi")], 120) == 120)
+  }
+
+func test_estimate_tokens_counts_tool_call_payloads() -> bool
+  tests [((), true)]
+  {
+    let args = repeat_str(4, long_content());
+    let m: Msg = { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "WriteFile", arguments: args }], tool_call_id: "" };
+    estimate_tokens_msgs([m]) == (string_length("WriteFile") + string_length(args) + 3) / 4
+      && msg_tokens(m) == estimate_tokens_msgs([m])
+  }
+
+func test_format_msg_includes_bounded_tool_calls() -> bool
+  tests [((), true)]
+  {
+    let big_args = repeat_str(4, long_content());
+    let silent_call: Msg = { role: "assistant", content: "", tool_calls: [{ id: "c1", name: "WriteFile", arguments: big_args }], tool_call_id: "" };
+    let prose_and_call: Msg = { role: "assistant", content: "saving script", tool_calls: [{ id: "c2", name: "BashExec", arguments: "{\"cmd\":\"ls\"}" }], tool_call_id: "" };
+    let s1 = format_msg(silent_call);
+    let s2 = format_msg(prose_and_call);
+    contains(s1, "WriteFile(")
+      && contains(s1, "...[truncated]")
+      && string_length(s1) < string_length(big_args)
+      && contains(s2, "saving script")
+      && contains(s2, "BashExec({\"cmd\":\"ls\"})")
+  }
+
+func test_split_body_bounded_caps_zero_token_budget() -> bool
+  tests [((), true)]
+  {
+    let body = repeated_pairs(30, repeat_str(6, long_content()));
+    let ctx_real = test_ctx(1, 8000, jo([]));
+    let s = split_body_bounded(ctx_real, body, 4, 0);
+    msgs_tokens(body) > 8000
+      && list_length(s.old) > 0
+      && msgs_tokens(s.old) <= max_fold_tokens(ctx_real)
   }
 
 func test_ai_drip_projected_relief_passthrough() -> bool ! {AI, IO, Trace}
@@ -890,6 +980,25 @@ func test_status_result_in_folded_turns_is_mirrored() -> bool ! {AI, IO, Trace}
     }
   }
 
+-- Once a valid rolling cache exists, a subsequent step whose calibrated usage
+-- sits below `threshold_pct` must keep reusing the cached summary rather than
+-- passing through the full uncompacted history.
+func test_ai_valid_cache_reused_below_threshold() -> bool ! {AI, IO, Trace}
+  {
+    let msgs = repeated_pairs(8, long_content());
+    let fold_cfg = { test_cfg(false) | threshold_pct: 1, keep_recent_tokens: 120 };
+    match compact_with_ai(test_ctx_stub(10, 1000, jo([])), msgs, fold_cfg).decision {
+      Compacted(_, _, artifacts) => {
+        let high_threshold_cfg = { fold_cfg | threshold_pct: 99, keep_recent_tokens: 100000 };
+        match compact_with_ai(test_ctx_stub(11, 1000, artifacts), msgs ++ [user("tail")], high_threshold_cfg).decision {
+          Compacted(_, note, _) => contains(note, "AI-cache-reused"),
+          _ => false
+        }
+      },
+      _ => false
+    }
+  }
+
 -- ---------------------------------------------------------------------------
 -- Tests `ailang test` will not run. Each of the functions below was an inline
 -- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
@@ -906,7 +1015,8 @@ export func run_effectful_tests() -> () ! {AI, IO, Trace} {
     ("test_ai_malformed_cache_recovers_with_fresh_fold", test_ai_malformed_cache_recovers_with_fresh_fold()),
     ("test_ai_over_threshold_reuses_cache_without_passthrough", test_ai_over_threshold_reuses_cache_without_passthrough()),
     ("test_status_result_in_tail_leaves_summary_unchanged", test_status_result_in_tail_leaves_summary_unchanged()),
-    ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored())
+    ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored()),
+    ("test_ai_valid_cache_reused_below_threshold", test_ai_valid_cache_reused_below_threshold())
   ])
 }
 

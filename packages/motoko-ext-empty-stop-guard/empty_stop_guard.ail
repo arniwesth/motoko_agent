@@ -54,12 +54,30 @@ export pure func count_markers(history: [Msg]) -> int {
   }
 }
 
+-- Markers after the newest tool result. Consecutive empty or truncated replies
+-- still exhaust `max_feedback`, while a model that recovers and runs tools gets
+-- a fresh streak budget in long sessions.
+pure func markers_since_last_tool(history: [Msg], seen: int) -> int {
+  match history {
+    [] => seen,
+    m :: rest =>
+      if m.role == "tool" then markers_since_last_tool(rest, 0)
+      else if m.role == "user" && contains(m.content, guard_marker()) then markers_since_last_tool(rest, seen + 1)
+      else markers_since_last_tool(rest, seen)
+  }
+}
+
+export pure func count_markers_since_last_tool(history: [Msg]) -> int {
+  markers_since_last_tool(history, 0)
+}
+
 -- The BUDGET IS SHARED between the two messages, deliberately: both are the
--- same marker, so a model that is truncated twice and then silent once has had
--- three nudges and gets no more. Counting them separately would double the
--- guard's budget for a model in the worst shape.
+-- same marker, so a model that is truncated twice in a row (or truncated once
+-- and silent once without making a tool call) has exhausted the streak budget
+-- and gets no more nudges. A tool result resets the streak so isolated
+-- truncations in multi-hour sessions do not terminate productive work.
 export pure func decide_with_budget(ctx: ProcessCtx, candidate: string, max_feedback: int) -> FinalizeDecision {
-  if is_blank(candidate) && count_markers(ctx.history_slice) < max_feedback
+  if is_blank(candidate) && count_markers_since_last_tool(ctx.history_slice) < max_feedback
   then ContinueWithFeedback(if was_truncated(ctx) then truncated_message() else guard_message())
   else NoDecision
 }
@@ -74,6 +92,10 @@ func user(content: string) -> Msg {
 
 func assistant(content: string) -> Msg {
   { role: "assistant", content: content, tool_calls: [], tool_call_id: "" }
+}
+
+func tool(content: string) -> Msg {
+  { role: "tool", content: content, tool_calls: [], tool_call_id: "c1" }
 }
 
 func test_ctx(history: [Msg]) -> ProcessCtx { test_ctx_reason(history, "") }
@@ -171,4 +193,39 @@ pure func test_decide_ignores_non_blank_candidate() -> bool
       NoDecision => true,
       _ => false
     }
+  }
+
+pure func test_markers_reset_after_tool_result() -> bool
+  tests [((), true)]
+  {
+    count_markers_since_last_tool([
+      user("first ${guard_marker()}"),
+      user("second ${guard_marker()}"),
+      tool("ok"),
+      user("after ${guard_marker()}")
+    ]) == 1
+  }
+
+pure func test_isolated_truncations_separated_by_tools_continue() -> bool
+  tests [((), true)]
+  {
+    let recovered = [
+      user("first ${guard_marker()}"), tool("ok"),
+      user("second ${guard_marker()}"), tool("ok"),
+      user("third ${guard_marker()}"), tool("ok")
+    ];
+    let consecutive_after_tool = [
+      tool("ok"),
+      user("first ${guard_marker()}"),
+      user("second ${guard_marker()}")
+    ];
+    let continues = match decide_with_budget(test_ctx_reason(recovered, "length"), "", 2) {
+      ContinueWithFeedback(m) => contains(m, guard_marker()),
+      _ => false
+    };
+    let stops = match decide_with_budget(test_ctx_reason(consecutive_after_tool, "length"), "", 2) {
+      NoDecision => true,
+      _ => false
+    };
+    continues && stops
   }

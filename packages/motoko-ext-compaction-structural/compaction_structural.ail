@@ -8,6 +8,7 @@ import pkg/sunholo/motoko_ext_abi/types (
   PureCtx,
   pure_ctx,
   Msg,
+  ToolCall,
   PreStepDecision,
   PassThrough,
   Compacted
@@ -33,8 +34,12 @@ pure func count_tool_msgs(msgs: [Msg]) -> int {
   foldl(\acc m. acc + (if m.role == "tool" then 1 else 0), 0, msgs)
 }
 
+pure func tool_calls_length(calls: [ToolCall]) -> int {
+  foldl(\acc c. acc + length(c.name) + length(c.arguments), 0, calls)
+}
+
 export pure func estimate_tokens_messages(msgs: [Msg]) -> int {
-  let total = foldl(\acc m. acc + length(m.content), 0, msgs);
+  let total = foldl(\acc m. acc + length(m.content) + tool_calls_length(m.tool_calls), 0, msgs);
   (total + 3) / 4
 }
 
@@ -344,4 +349,16 @@ func test_small_recent_tool_result_is_untouched() -> bool
       PassThroughObserved(_, _) => false,
       Compacted(_, _, _) => false
     }
+  }
+
+func test_estimate_tokens_includes_tool_calls() -> bool
+  tests [((), true)]
+  {
+    let m: Msg = {
+      role: "assistant",
+      content: "",
+      tool_calls: [{ id: "c1", name: "WriteFile", arguments: "{\"path\":\"a.py\",\"content\":\"0123456789\"}" }],
+      tool_call_id: ""
+    };
+    estimate_tokens_messages([m]) == (length("WriteFile") + length("{\"path\":\"a.py\",\"content\":\"0123456789\"}") + 3) / 4
   }

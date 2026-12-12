@@ -27,7 +27,10 @@ export func default_config() -> CompactionAiConfig {
     min_relief_pct: 5,
     rate_limit_enabled: false,
     min_gap_steps: 3,
-    hard_override_pct: 95
+    -- Keep below compaction_structural's 70% elide tier so rolling AI
+    -- summaries refresh before structural elision clamps requests under 70%
+    -- and starves the safety refresh indefinitely.
+    hard_override_pct: 65
   }
 }
 
