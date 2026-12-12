@@ -3374,8 +3374,9 @@ deepseekv4_flash_compaction_heavy_headless: build
 
 
 # Install all prerequisites (Go, Bun, Node, context-mode, AILANG, TUI deps)
+.PHONY: install
 install:
-	./scripts/install-prerequisites.sh	
+	./scripts/install-prerequisites.sh
 
 # MOTOKO_PROFILE_DIR names the directory the runtime's config loader reads.
 #

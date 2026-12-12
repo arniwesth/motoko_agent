@@ -34,7 +34,7 @@ if [[ ! -f "$ENTRY" ]]; then
   exit 1
 fi
 
-if [[ -x "$LOCAL_AILANG_BIN" ]]; then
+if [[ -z "${AILANG_BIN:-}" && -x "$LOCAL_AILANG_BIN" ]]; then
   export AILANG_BIN="$LOCAL_AILANG_BIN"
 fi
 
