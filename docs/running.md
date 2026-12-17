@@ -59,7 +59,7 @@ What the sandbox takes away, and why it is where agents run:
 
 - **No VS Code attach.** Attaching is what forwards your GitHub login and ssh-agent socket into a container, so this profile has no `devcontainer.json` and never appears in the *Reopen in Container* picker.
 - **No `sudo`, no SSH client, no Docker socket.** The agent cannot install its way around a missing tool; new tools are an image rebuild from the host.
-- **One way out.** The container sits on an internal network and reaches the internet only through a forward proxy that refuses private and reserved address ranges.
+- **One way out.** The container sits on an internal network and reaches the internet only through a forward proxy that refuses private and reserved address ranges. The one exception is a relay to a single host port, for a local OpenAI-compatible model server: see [A model server on the host](../.devcontainer/agent_sandbox/README.md#a-model-server-on-the-host).
 - **A bot identity.** Git and GitHub operations act as a machine user (`MOTOKO_BOT_GH_TOKEN`), never as you.
 - **Keys from the environment only.** `.env` reads as empty inside the container; a curated list of keys is injected when the container is created. After editing `.env`, run `agent.sh stop` and start again.
 

@@ -329,13 +329,14 @@ services:
       # closed rather than leaking — which is the safe direction. NO_PROXY keeps intra-stack traffic and
       # loopback off the proxy. The proxy currently forwards to ALL PUBLIC hosts and denies only private
       # ranges (full GitHub/public egress is intentionally still open — see egress-proxy below); tighten
-      # to a strict allowlist there when ready, no change needed here.
+      # to a strict allowlist there when ready, no change needed here. `model-relay` is in NO_PROXY because
+      # it is a member of the internal network (see that service): the proxy would refuse it as private.
       HTTP_PROXY: http://egress-proxy:3128
       HTTPS_PROXY: http://egress-proxy:3128
       http_proxy: http://egress-proxy:3128
       https_proxy: http://egress-proxy:3128
-      NO_PROXY: localhost,127.0.0.1,::1,egress-proxy
-      no_proxy: localhost,127.0.0.1,::1,egress-proxy
+      NO_PROXY: localhost,127.0.0.1,::1,egress-proxy,model-relay
+      no_proxy: localhost,127.0.0.1,::1,egress-proxy,model-relay
 
     # Deliberately absent, each for a reason:
     #
@@ -428,6 +429,50 @@ services:
     restart: unless-stopped
 
   # ----------------------------------------------------------------------------------------------------------
+  # model-relay — ONE port on the host, for a local OpenAI-compatible model server (omlx, llama.cpp,
+  # LM Studio, vLLM...). The agent reaches it at http://model-relay:9931; the relay forwards every connection
+  # to host.docker.internal:${LOCAL_MODEL_HOST_PORT:-9931}.
+  #
+  # Why a relay and not a squid exception: the proxy's private-range deny stays whole, and the hole is a
+  # single destination that the OPERATOR fixes here. The agent cannot point the relay anywhere else: socat
+  # has one target and takes no instruction from the bytes it carries. It is also a plain TCP path, so a
+  # streamed completion is never held up by proxy buffering, and it does not depend on AILANG's HTTP client
+  # honouring HTTP_PROXY.
+  #
+  # WHAT IT OPENS, said plainly: everything on that one host port, to every process in the agent container.
+  # For a model server that means its whole API, including any admin routes it has (model load and unload,
+  # say), not only chat completions. Nothing else on the host is reachable through it. With nothing
+  # listening on the host port, a connection is refused — the closed default.
+  #
+  # The name resolves on the routed `confined_egress` network (OrbStack and Docker Desktop serve
+  # host.docker.internal there by themselves); `extra_hosts` adds the same mapping on plain Docker Engine,
+  # which does not. The agent itself still has no such name and no route: leg 6 and leg 7 are unchanged.
+  #
+  # The agent must not send this traffic to the proxy, which would refuse it as a private destination, so
+  # `model-relay` is in the agent's NO_PROXY.
+  #
+  # To close it: delete this service and `model-relay` from NO_PROXY, then `agent.sh stop` and start again.
+  #
+  # Same image and pin as ovis-relay; see there.
+  model-relay:
+    image: alpine/socat@sha256:7f9a06753033f2b7de18edc2353f2c15153413d95a039163c6db270fc7a6c3b0
+    command: ["TCP-LISTEN:9931,fork,reuseaddr", "TCP:host.docker.internal:${LOCAL_MODEL_HOST_PORT:-9931}"]
+    networks:
+      - confined_internal
+      - confined_egress
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 256
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------------------------------------
   # egress-proxy — the agent's SINGLE exit to the outside.
   #
   # The agent service is on `confined_internal` only (internal: true → no gateway, no NAT). This sidecar is
@@ -439,7 +484,8 @@ services:
   # CURRENT POLICY (see squid.conf): forward to ALL PUBLIC hosts, DENY every private/reserved range. That
   # deliberately keeps full GitHub + public egress open for now; the ONLY thing removed is reachability of
   # any private network the host may be attached to (VPN / mesh-overlay / LAN) and of the container host
-  # itself. To tighten to a strict allowlist later, edit squid.conf alone.
+  # itself. To tighten to a strict allowlist later, edit squid.conf alone. (The one host port the agent does
+  # reach goes through model-relay, above, not through this proxy.)
   #
   # PINNED BY DIGEST, same discipline as HERDR_SHA256, because this container sits on the egress path.
   # The digest is the multi-arch INDEX for what was tagged `ubuntu/squid:6.6-24.04_edge` on 2026-08-23
@@ -490,8 +536,9 @@ services:
       start_period: 10s
 
 # Two networks make the boundary. `confined_internal` has NO route to anything but its own members —
-# that is the wall. `confined_egress` is an ordinary routed network that ONLY the proxy joins, so the
-# proxy is the only container that can reach the outside. Deleting both (and the agent's `networks:` key
+# that is the wall. `confined_egress` is an ordinary routed network that only the proxy and the two
+# single-target relays join (ovis-relay connects only to agent:7317, model-relay only to one host port), so
+# the proxy is the only general way out. Deleting both (and the agent's `networks:` key
 # and the egress-proxy service) restores the previous full-egress behaviour.
 networks:
   confined_internal:
