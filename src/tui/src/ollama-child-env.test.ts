@@ -53,7 +53,21 @@ describe("buildChildEnv forwards the AILANG ollama client settings", () => {
 
   it("leaves them empty when unset, so the runtime keeps its defaults", () => {
     for (const k of KEYS) delete process.env[k];
+    delete process.env.OLLAMA_HOST;
     const env = buildChildEnv(workdir, "default", "", "");
     for (const k of KEYS) expect(env[k]).toBe("");
+    expect(env.OLLAMA_HOST).toBeUndefined();
+  });
+
+  it("forwards OLLAMA_HOST when set so non-default ollama endpoints are reachable", () => {
+    const prev = process.env.OLLAMA_HOST;
+    try {
+      process.env.OLLAMA_HOST = "http://127.0.0.1:11436";
+      const env = buildChildEnv(workdir, "default", "", "");
+      expect(env.OLLAMA_HOST).toBe("http://127.0.0.1:11436");
+    } finally {
+      if (prev === undefined) delete process.env.OLLAMA_HOST;
+      else process.env.OLLAMA_HOST = prev;
+    }
   });
 });

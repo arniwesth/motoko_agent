@@ -666,6 +666,12 @@ export function buildChildEnv(
   if (process.env.AILANG_RIG_LEASE) {
     childEnv.AILANG_RIG_LEASE = process.env.AILANG_RIG_LEASE;
   }
+  // Forward OLLAMA_HOST when set so the AILANG runtime's native `ollama/` client
+  // can reach non-default host ports (e.g. multi-slot 127.0.0.1:11436) or a
+  // container sidecar relay (e.g. http://model-relay:11434).
+  if (process.env.OLLAMA_HOST) {
+    childEnv.OLLAMA_HOST = process.env.OLLAMA_HOST;
+  }
   if (process.env.MOTOKO_OTEL && process.env.MOTOKO_OTEL.trim() !== "") {
     childEnv.MOTOKO_OTEL = process.env.MOTOKO_OTEL;
     childEnv.OTEL_EXPORTER_OTLP_ENDPOINT =
