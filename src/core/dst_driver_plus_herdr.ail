@@ -106,6 +106,12 @@ import src/core/dst_event_vocabulary as Vocab (event_vocabulary_version)
 
 export pure func herdr_profile_id() -> string { "driver_plus_herdr" }
 
+-- v10 (2026-12-19, the PR #357 anchor re-baseline). RE-ISSUED under D4 because
+-- the attribution table's content hash moved: PR #357 (`e267f8a1`) shifted all
+-- six session.ail clock anchors (+40/+40/+40/+40/+41/+68). Nothing installed,
+-- covered, excluded, omitted or routed changes; the acceptance script's
+-- `extension_profile` literal and its PASS line follow the version.
+--
 -- v9 (2026-12-06, the stream-retry backoff). RE-ISSUED under D4 because the
 -- attribution table's content hash moved, and this time by a TABLE CORRECTION:
 -- two sites were ADDED, `session.ail:3523` (routed: `c2_loop`'s retry arm
@@ -182,7 +188,7 @@ export pure func herdr_profile_id() -> string { "driver_plus_herdr" }
 -- Neither changes what is installed, covered, excluded or routed.
 --
 -- v1. First issue; there is no predecessor to re-issue from.
-export pure func herdr_profile_version() -> string { "9" }
+export pure func herdr_profile_version() -> string { "10" }
 
 -- The revision the measurements below were taken at.
 export pure func measured_at() -> string { "8470c3f" }
@@ -231,7 +237,13 @@ export pure func herdr_attribution_ref() -> AttributionRef {
     -- `session.ail:3523` (routed: the retry wait, through `Ports.clock_sleep`)
     -- and `stub_step.ail:204` (unrouted: the live adapter's `sleep`). See
     -- `driver_only_attribution_ref`.
-    content_hash: "sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89" }
+    -- THE PR #357 ANCHOR RE-BASELINE (2026-12-19): re-recorded with the other
+    -- three profiles', from
+    -- sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89.
+    -- All six session.ail anchors moved (+40/+40/+40/+40/+41/+68), pushed by
+    -- PR #357 (`e267f8a1`). An anchor re-measurement, not a table correction.
+    -- See `driver_only_attribution_ref`.
+    content_hash: "sha256:c16a16cc88d1977f52a4636370b4a620ba4aa2f1fb1fd5f4d1839ae33b00142e" }
 }
 
 export pure func installed_extension_ids() -> [string] { ["herdr"] }

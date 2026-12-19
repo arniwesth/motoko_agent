@@ -568,7 +568,14 @@ export pure func driver_only_id() -> string { "driver_only" }
 -- `provider_error_retryable`'s `logical_transition` now names the wait.
 -- Installed, covered, waived, classified and omitted: all as v38 had them. The
 -- account is at `driver_only_attribution_ref`.
-export pure func driver_only_version() -> string { "39" }
+-- v39 → v40 AT THE PR #357 ANCHOR RE-BASELINE (2026-12-19), AN ATTRIBUTION
+-- RE-ISSUE. No claim changed: PR #357 (`e267f8a1`) added `TurnCarry` helpers
+-- and `run_v2_session_traced_carrying` in `src/core/session.ail`, moving all
+-- six session.ail clock anchors (+40/+40/+40/+40/+41/+68), and the table's
+-- content hash moved with them. D4 re-issues every profile that refers to the
+-- table. Installed, covered, waived, classified and omitted: all as v39 had
+-- them. The account is at `driver_only_attribution_ref`.
+export pure func driver_only_version() -> string { "40" }
 
 -- The attribution table this profile was issued against. Literals by design —
 -- see the header. Re-issuing the profile after a table correction means bumping
@@ -953,7 +960,15 @@ export pure func driver_only_attribution_ref() -> AttributionRef {
     -- existing anchors did not move: the session.ail and stub_step.ail edits
     -- are line-neutral, and the anchored expressions are byte-identical against
     -- `git show d61630f1:` at the same offsets.
-    content_hash: "sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89" }
+    -- THE PR #357 ANCHOR RE-BASELINE (2026-12-19): re-recorded with all three
+    -- successors', from
+    -- sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89.
+    -- All six session.ail anchors moved (+40/+40/+40/+40/+41/+68:
+    -- 1463/1722/1834/3523/3834/4013 -> 1503/1762/1874/3563/3875/4081), pushed
+    -- by PR #357 (`e267f8a1`). NOT A TABLE CORRECTION: the six anchored
+    -- expressions are byte-identical against `git show a3808a88:` at their old
+    -- offsets.
+    content_hash: "sha256:c16a16cc88d1977f52a4636370b4a620ba4aa2f1fb1fd5f4d1839ae33b00142e" }
 }
 
 -- ---------------------------------------------------------------------------
