@@ -793,7 +793,26 @@ check src/core/test/stub_step.ail 203 'now()' "the one ambient clock READ (decla
 # -> v27, compose v18 -> v19, herdr v7 -> v8, each with the new content hash);
 # and `driver_plus_herdr/7` -> `/8` in herdr_graded_dst.ail. The table's
 # content hash goes `sha256:38d8a67e...` -> `sha256:8c5302b3...`.
-for l in 1463 1722 1834 3834 4013; do
+# PR #357 (`e267f8a1`, 2026-12-12) RE-BASELINED THE SIX session.ail ANCHORS --
+# `1463/1722/1834/3523/3834/4013 -> 1503/1762/1874/3563/3875/4081` (+40, +40,
+# +40, +40, +41, +68). `e267f8a1` added `TurnCarry`, `empty_turn_carry`,
+# `turn_carry_of_final`, `plan_turn_carry`, and `c2_initial_state_carrying`
+# (+40 lines above the first four anchors), one parameter line above the fifth
+# (+1 -> +41), and `run_v2_session_traced_carrying` above the sixth (+27 ->
+# +68). PR #358 (`2ccc788b`) was line-neutral.
+#
+# THE D4 JUDGEMENT, with the evidence: `grep -oE 'clock_(now|sleep).*'` over
+# `git show a3808a88:src/core/session.ail` and over HEAD is IDENTICAL, and all
+# six anchored lines are byte-identical at their new offsets. No clock site was
+# added, removed, or re-routed; `tool_phase.ail`, `ext/runtime.ail`, and
+# `stub_step.ail` did not move.
+#
+# WIDTH: the eight-file form -- this file, `dst_attribution_table.ail` (6 rows +
+# 1 test literal), `attribution_table_dst.ail` (1 literal in `omitted_site`),
+# the four profiles (driver_only v39 -> v40, no_ops v28 -> v29, compose v20 ->
+# v21, herdr v9 -> v10, each with the new content hash), and
+# `driver_plus_herdr/9` -> `/10` (twice) in `herdr_graded_dst.ail`.
+for l in 1503 1762 1874 3875 4081; do
   check src/core/session.ail "$l" 'clock_now' "a routed core clock site"
 done
 check src/core/tool_phase.ail 499 'clock_now' "the FIFTH routed core clock site (D4's table says four)"
@@ -819,7 +838,7 @@ check src/core/tool_phase.ail 499 'clock_now' "the FIFTH routed core clock site 
 # the second unrouted declaration); and `driver_plus_herdr/8` -> `/9` in
 # herdr_graded_dst.ail. The same versions stand for the fault catalogue's move
 # to `fault-catalogue/4` (one row's `logical_transition`).
-check src/core/session.ail 3523 'st.provider.clock_sleep(' "the SEVENTH routed core clock site (the retry wait)"
+check src/core/session.ail 3563 'st.provider.clock_sleep(' "the SEVENTH routed core clock site (the retry wait)"
 check src/core/test/stub_step.ail 204 'sleep(ms)' "the live wait (declared UNROUTED core)"
 
 if [ "$fail" -ne 0 ]; then

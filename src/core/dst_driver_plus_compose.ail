@@ -260,7 +260,11 @@ export pure func compose_profile_id() -> string { "driver_plus_compose" }
 -- `logical_transition` names the wait). Nothing installed, covered, excluded
 -- or omitted changes; the routed claim follows the table. See
 -- `compose_attribution_ref`.
-export pure func compose_profile_version() -> string { "20" }
+-- v21 (2026-12-19, the PR #357 anchor re-baseline). RE-ISSUED because the
+-- attribution table's content hash moved: PR #357 (`e267f8a1`) shifted all six
+-- session.ail clock anchors (+40/+40/+40/+40/+41/+68). Nothing installed,
+-- covered, excluded, omitted or routed changes. See `compose_attribution_ref`.
+export pure func compose_profile_version() -> string { "21" }
 
 -- The same attribution table both predecessors bind, at the same identity.
 -- THREE profiles referring to one table: D4's rule now re-issues three, and the
@@ -450,7 +454,13 @@ export pure func compose_attribution_ref() -> AttributionRef {
     -- `session.ail:3523` (routed: the retry wait, through `Ports.clock_sleep`)
     -- and `stub_step.ail:204` (unrouted: the live adapter's `sleep`). See
     -- `driver_only_attribution_ref`.
-    content_hash: "sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89" }
+    -- THE PR #357 ANCHOR RE-BASELINE (2026-12-19): re-recorded with both
+    -- predecessors', from
+    -- sha256:da465f2e51c6f5aabd6b0c985ff267a4cfa1ce4398c712c8dda49260d226aa89.
+    -- All six session.ail anchors moved (+40/+40/+40/+40/+41/+68), pushed by
+    -- PR #357 (`e267f8a1`). An anchor re-measurement, not a table correction.
+    -- See `driver_only_attribution_ref`.
+    content_hash: "sha256:c16a16cc88d1977f52a4636370b4a620ba4aa2f1fb1fd5f4d1839ae33b00142e" }
 }
 
 -- ---------------------------------------------------------------------------
