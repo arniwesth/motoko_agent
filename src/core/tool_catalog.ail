@@ -35,7 +35,7 @@ import pkg/sunholo/motoko_ext_abi/types (ExtRuntime, ExtEntry, Capability, Descr
 pure func read_file_schema() -> ToolSchema = {
   name: "ReadFile",
   description: "Read a file from the workdir. Use start/end to read a line range; default reads up to 200 lines.",
-  parameters: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative path within the workdir.\"},\"start\":{\"type\":\"integer\",\"description\":\"1-indexed first line (default 1)\"},\"end\":{\"type\":\"integer\",\"description\":\"1-indexed last line (default 200)\"}},\"required\":[\"path\"]}"
+  parameters: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Relative path within the workdir.\"},\"start\":{\"type\":[\"integer\",\"null\"],\"description\":\"1-indexed first line (default 1)\"},\"end\":{\"type\":[\"integer\",\"null\"],\"description\":\"1-indexed last line (default 200)\"}},\"required\":[\"path\"]}"
 }
 
 pure func write_file_schema() -> ToolSchema = {
@@ -47,25 +47,25 @@ pure func write_file_schema() -> ToolSchema = {
 pure func edit_file_schema() -> ToolSchema = {
   name: "EditFile",
   description: "Apply a sequence of substring edits to a file. Supports dry-run mode and SHA-256 guard for optimistic concurrency.",
-  parameters: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"old\":{\"type\":\"string\",\"description\":\"Exact text to replace. Must be non-empty and match exactly once unless replace_all is true.\"},\"new\":{\"type\":\"string\"},\"replace_all\":{\"type\":\"boolean\",\"description\":\"Replace every occurrence of old (default false)\"}},\"required\":[\"old\",\"new\"]}},\"dry_run\":{\"type\":\"boolean\"},\"expected_sha256\":{\"type\":\"string\"}},\"required\":[\"path\",\"edits\"]}"
+  parameters: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"old\":{\"type\":\"string\",\"description\":\"Exact text to replace. Must be non-empty and match exactly once unless replace_all is true.\"},\"new\":{\"type\":\"string\"},\"replace_all\":{\"type\":[\"boolean\",\"null\"],\"description\":\"Replace every occurrence of old (default false)\"}},\"required\":[\"old\",\"new\"]}},\"dry_run\":{\"type\":[\"boolean\",\"null\"]},\"expected_sha256\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"path\",\"edits\"]}"
 }
 
 pure func bash_exec_schema() -> ToolSchema = {
   name: "BashExec",
   description: "Run a shell command in the workdir with capability gating. Output is captured to stdout/stderr. If the command passes the runtime's output cap or time limit, its output is not returned and the result carries a `fault` whose `effects` is `unknown`: the command may still have done its work.",
-  parameters: "{\"type\":\"object\",\"properties\":{\"cmd\":{\"type\":\"string\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"cmd\"]}"
+  parameters: "{\"type\":\"object\",\"properties\":{\"cmd\":{\"type\":\"string\"},\"args\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"string\"}}},\"required\":[\"cmd\"]}"
 }
 
 pure func run_tests_schema() -> ToolSchema = {
   name: "RunTests",
   description: "Run the project's test suite (e.g. make test, pytest). Returns exit code, stdout, stderr.",
-  parameters: "{\"type\":\"object\",\"properties\":{\"cmd\":{\"type\":\"string\",\"description\":\"Test command to run, e.g. 'make test' or 'pytest'\"},\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"cmd\"]}"
+  parameters: "{\"type\":\"object\",\"properties\":{\"cmd\":{\"type\":\"string\",\"description\":\"Test command to run, e.g. 'make test' or 'pytest'\"},\"args\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"string\"}}},\"required\":[\"cmd\"]}"
 }
 
 pure func search_schema() -> ToolSchema = {
   name: "Search",
   description: "Search files in the workdir for a regex pattern. Returns line-level matches with file path + line number.",
-  parameters: "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"dir\":{\"type\":\"string\",\"description\":\"Subdirectory to scope the search (default '.')\"}},\"required\":[\"pattern\"]}"
+  parameters: "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"dir\":{\"type\":[\"string\",\"null\"],\"description\":\"Subdirectory to scope the search (default '.')\"}},\"required\":[\"pattern\"]}"
 }
 
 pure func motoko_runtime_status_schema() -> ToolSchema = {
@@ -431,6 +431,19 @@ func required_at(j: Json, keys: [string]) -> string {
   }
 }
 
+func type_csv_at(j: Json, keys: [string]) -> string {
+  match json_at(j, keys) {
+    Some(t) => match asString(t) {
+      Some(s) => s,
+      None => match asArray(t) {
+        Some(xs) => json_strings_csv(xs),
+        None => "?"
+      }
+    },
+    None => "?"
+  }
+}
+
 func test_schemas_state_what_the_runtime_reads() -> bool
   tests [((), true)]
   {
@@ -441,7 +454,7 @@ func test_schemas_state_what_the_runtime_reads() -> bool
         Ok(ed) =>
           required_at(rt, []) == "cmd"
             && not contains(string_at(rt, ["properties", "cmd", "description"]), "default")
-            && string_at(ed, ["properties", "edits", "items", "properties", "replace_all", "type"]) == "boolean"
+            && type_csv_at(ed, ["properties", "edits", "items", "properties", "replace_all", "type"]) == "boolean,null"
             && required_at(ed, ["properties", "edits", "items"]) == "old,new"
             && required_at(ed, []) == "path,edits"
       }
