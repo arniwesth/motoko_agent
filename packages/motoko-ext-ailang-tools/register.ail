@@ -29,9 +29,9 @@ import std/list (any)
 import std/process (exec)
 import std/fs (readFileResult, writeFileResult, mkdirAllResult, isDir)
 import std/bytes (toString)
-import std/json (Json, get, asString, asArray, asBool, jo, decode)
+import std/json (Json, get, asString, asArray, asBool, jo, kv, js, jb, ja, encode, decode)
 import std/env (getEnvOr)
-import pkg/sunholo/motoko_ext_abi/types (ProviderCtx, ExtRegistration, ToolProvider, ToolHandleDecision, ToolHandleOutcome, ToolCallEnvelope, ToolResultEnvelope, Delegate, Handled)
+import pkg/sunholo/motoko_ext_abi/types (PureCtx, ProcessCtx, ProviderCtx, ExtRegistration, PromptShaper, SolverJudge, ToolProvider, PromptPatch, FinalizeDecision, FinalizeOutcome, ContinueWithFeedback, NoDecision, ToolEvidence, ToolCall, Msg, ToolHandleDecision, ToolHandleOutcome, ToolCallEnvelope, ToolResultEnvelope, Delegate, Handled, empty_ext_world, pure_ctx, process_ctx)
 import pkg/sunholo/motoko_ext_ailang_tools/edits (apply_edit)
 
 pure func arg_str(args: Json, key: string) -> string {
@@ -45,10 +45,14 @@ pure func arg_str(args: Json, key: string) -> string {
 }
 
 pure func arg_bool(args: Json, key: string) -> bool {
+  arg_bool_default(args, key, false)
+}
+
+pure func arg_bool_default(args: Json, key: string, default_val: bool) -> bool {
   match get(args, key) {
-    None => false,
+    None => default_val,
     Some(j) => match asBool(j) {
-      None => false,
+      None => default_val,
       Some(b) => b
     }
   }
@@ -156,9 +160,50 @@ func microrag_hints(path: string, content: string) -> string ! {Process} {
   }
 }
 
-func write_ail(ctx: ProviderCtx, call: ToolCallEnvelope, path: string) -> ToolHandleDecision ! {FS, Process} {
-  let content = arg_str(call.arguments, "content")
-  let target = resolve(ctx.workdir, path)
+export pure func normalize_ledger_path(path: string) -> string {
+  if startsWith(path, "./") then normalize_ledger_path(substring(path, 2, str_length(path))) else path
+}
+
+export pure func ledger_contains(ledger: string, path: string) -> bool {
+  let key = normalize_ledger_path(path);
+  key != "" && contains("\n${ledger}\n", "\n${key}\n")
+}
+
+export pure func ledger_append(ledger: string, path: string) -> string {
+  let key = normalize_ledger_path(path);
+  if key == "" || ledger_contains(ledger, key) then ledger
+  else if ledger == "" then key
+  else "${ledger}\n${key}"
+}
+
+func read_ledger_file(workdir: string) -> string ! {Env} {
+  let base = if workdir == "" || workdir == "." then ".motoko" else if endsWith(workdir, "/") then "${workdir}.motoko" else "${workdir}/.motoko";
+  let sid = getEnvOr("MOTOKO_SESSION_ID", "default");
+  "${base}/read_ledger_${sid}.txt"
+}
+
+func mark_path_read(workdir: string, path: string) -> () ! {FS, Env} {
+  let lf = read_ledger_file(workdir);
+  let dir = parent_dir(lf);
+  let _ = if dir != "" && not isDir(dir) then mkdirAllResult(dir) else Ok();
+  let prev = match readFileResult(lf) {
+    Err(_) => "",
+    Ok(s) => s
+  };
+  let next = ledger_append(prev, path);
+  let _ = writeFileResult(lf, next);
+  ()
+}
+
+func was_path_read(workdir: string, path: string) -> bool ! {FS, Env} {
+  let lf = read_ledger_file(workdir);
+  match readFileResult(lf) {
+    Err(_) => false,
+    Ok(s) => ledger_contains(s, path)
+  }
+}
+
+func perform_write_ail(ctx: ProviderCtx, call: ToolCallEnvelope, path: string, target: string, content: string) -> ToolHandleDecision ! {FS, Process} {
   let parent = parent_dir(target)
   let made = if parent != "" && not isDir(parent) then mkdirAllResult(parent) else Ok()
   match made {
@@ -167,11 +212,27 @@ func write_ail(ctx: ProviderCtx, call: ToolCallEnvelope, path: string) -> ToolHa
       Err(msg) => Handled(result_err(call, "WriteFile: ${msg}")),
       Ok(_) => {
         let verdict = check_verdict(ctx.workdir, path);
-        let hints = microrag_hints(path, content);
+        let hints = if arg_bool_default(ctx.ext_config, "microrag", true) then microrag_hints(path, content) else "";
         Handled(result_ok(call, "Wrote ${show(str_length(content))} bytes to ${path}\n\n${verdict}${hints}"))
       }
     }
   }
+}
+
+func write_ail(ctx: ProviderCtx, call: ToolCallEnvelope, path: string) -> ToolHandleDecision ! {FS, Process, Env} {
+  let content = arg_str(call.arguments, "content")
+  let target = resolve(ctx.workdir, path)
+  if arg_bool(ctx.ext_config, "require_read_before_overwrite") then
+    match readFileResult(target) {
+      Err(_) => perform_write_ail(ctx, call, path, target, content),
+      Ok(existing) =>
+        if was_path_read(ctx.workdir, path) then perform_write_ail(ctx, call, path, target, content)
+        else {
+          mark_path_read(ctx.workdir, path);
+          Handled(result_err(call, "WriteFile refused: ${path} already exists and has not been read yet. Preserve its module declaration, import pkg/... lines, exported signatures, and requires/ensures contracts below, and replace only the todo bodies using EditFile (or WriteFile):\n\n${cap(existing, 12000)}"))
+        }
+    }
+  else perform_write_ail(ctx, call, path, target, content)
 }
 
 -- Apply the edits in order; the whole call fails if any edit fails.
@@ -265,24 +326,532 @@ func read_ail(ctx: ProviderCtx, call: ToolCallEnvelope, path: string) -> ToolHan
   }
 }
 
+pure func strip_backticks(s: string) -> string {
+  let n = str_length(s);
+  if n >= 2 && startsWith(s, "`") && endsWith(s, "`") then substring(s, 1, n - 1) else s
+}
+
+pure func clean_ailang_args(xs: [string]) -> [string] {
+  match xs {
+    [] => [],
+    x :: rest => strip_backticks(x) :: clean_ailang_args(rest)
+  }
+}
+
+pure func json_strings(xs: [string]) -> [Json] {
+  match xs {
+    [] => [],
+    x :: rest => js(x) :: json_strings(rest)
+  }
+}
+
+pure func is_ailang_subcmd(s: string) -> bool {
+  any(\c. c == s, ["run", "check", "ai-check", "test", "docs", "iface", "prompt", "builtins", "examples", "pkg", "repl"])
+}
+
+pure func has_backtick_arg(xs: [string]) -> bool {
+  any(\s. str_length(s) >= 2 && startsWith(s, "`") && endsWith(s, "`"), xs)
+}
+
+pure func is_shell_binary(s: string) -> bool {
+  s == "bash" || s == "sh" || s == "zsh"
+}
+
+pure func has_shell_token(s: string) -> bool {
+  contains(s, "|") || contains(s, ">") || contains(s, "<")
+    || contains(s, "&&") || contains(s, "||") || contains(s, ";")
+    || contains(s, "$(") || contains(s, "`")
+}
+
+pure func any_shell_token(xs: [string]) -> bool {
+  match xs {
+    [] => false,
+    x :: rest => has_shell_token(x) || any_shell_token(rest)
+  }
+}
+
+pure func join_with(xs: [string], sep: string) -> string {
+  match xs {
+    [] => "",
+    x :: [] => x,
+    x :: rest => "${x}${sep}${join_with(rest, sep)}"
+  }
+}
+
+pure func sh_quote(s: string) -> string {
+  let escaped = join_with(split(s, "'"), "'\\''");
+  "'${escaped}'"
+}
+
+pure func sh_join(xs: [string]) -> string {
+  match xs {
+    [] => "",
+    x :: [] => sh_quote(x),
+    x :: rest => "${sh_quote(x)} ${sh_join(rest)}"
+  }
+}
+
+pure func is_empty_strings(xs: [string]) -> bool {
+  match xs {
+    [] => true,
+    _ :: _ => false
+  }
+}
+
+pure func unwrap_shell_script(args: [string]) -> Option[string] {
+  match args {
+    flag :: script :: [] =>
+      if (flag == "-c" || flag == "-lc") && script != "" then Some(script) else None,
+    _ => None
+  }
+}
+
+pure func bash_payload(cmd: string, args: [string], cwd: string) -> Json {
+  let base = [kv("cmd", js(cmd)), kv("args", ja(json_strings(args)))];
+  if cwd != "" then jo(base ++ [kv("cwd", js(cwd))]) else jo(base)
+}
+
+-- `tool_runtime.run_process_result` wraps any request whose `cmd` is a shell
+-- binary, contains whitespace/shell metacharacters, has shell metacharacters
+-- in `args`, or specifies `cwd` into `bash -lc "${prefix}${req.cmd}"` — which
+-- discards `req.args`. Keep normalized payloads compatible by putting shell
+-- commands (and any multi-arg invocation that would trigger wrapping) into
+-- `cmd` with `args: []`.
+pure func bash_cmd_args(cmd: string, args: [string], cwd: string) -> Json {
+  if is_empty_strings(args) then
+    bash_payload(cmd, [], cwd)
+  else if is_shell_binary(cmd) then
+    match unwrap_shell_script(args) {
+      Some(script) => bash_payload(script, [], cwd),
+      None => bash_payload(sh_join(cmd :: args), [], cwd)
+    }
+  else if contains(cmd, " ") || has_shell_token(cmd) || any_shell_token(args) || cwd != "" then
+    bash_payload(sh_join(cmd :: args), [], cwd)
+  else
+    bash_payload(cmd, args, "")
+}
+
+-- Opt-in BashExec compatibility normalizer ("bash_compat": true in
+-- ailang_tools.json) for models carrying pi/OpenCode shell habits or Gemma 4's
+-- alphabetical key ordering (`args` emitted before `cmd`, occasionally closing
+-- the tool object before `cmd`):
+--   1. {command: "..."} (cmd == "")       -> {cmd: "...", args: []}
+--   2. {cmd: "bash"|"sh"|"zsh", args: ["-c"|"-lc", "..."]} -> {cmd: "...", args: []}
+--   3. {args: ["run", ...]} (cmd == "")   -> {cmd: "ailang", args: ["run", ...]}
+--   4. {args: ["grep", ...]} (cmd == "")  -> {cmd: "grep", args: [...]} (or quoted cmd if shell tokens/cwd present)
+--   5. {cmd: "ailang", args: ["ailang", ...]} or backticked `--entry \`main\``
+--      -> deduplicated/unbackticked {cmd: "ailang", args: [...]}
+-- Well-formed BashExec calls return None and Delegate untouched.
+export pure func normalize_bash_args(raw: Json) -> Option[Json] {
+  let cmd = arg_str(raw, "cmd");
+  let command_str = arg_str(raw, "command");
+  let cwd = arg_str(raw, "cwd");
+  let args = config_list(raw, "args");
+  if cmd == "" && command_str != "" then
+    Some(bash_payload(command_str, [], cwd))
+  else if cmd == "" then
+    match args {
+      [] => None,
+      a0 :: rest => {
+        let c0 = strip_backticks(a0);
+        if is_ailang_subcmd(c0) then
+          Some(bash_cmd_args("ailang", clean_ailang_args(args), cwd))
+        else if c0 == "ailang" then
+          Some(bash_cmd_args("ailang", clean_ailang_args(rest), cwd))
+        else if c0 != "" then
+          Some(bash_cmd_args(c0, rest, cwd))
+        else None
+      }
+    }
+  else if is_shell_binary(cmd) then
+    match unwrap_shell_script(args) {
+      Some(script) => Some(bash_payload(script, [], cwd)),
+      None => None
+    }
+  else if cmd == "ailang" then
+    match args {
+      a0 :: rest =>
+        if strip_backticks(a0) == "ailang" then
+          Some(bash_cmd_args("ailang", clean_ailang_args(rest), cwd))
+        else if has_backtick_arg(args) then
+          Some(bash_cmd_args("ailang", clean_ailang_args(args), cwd))
+        else None,
+      [] => None
+    }
+  else None
+}
+
+pure func is_enabled(cfg: Json) -> bool {
+  arg_bool_default(cfg, "enabled", true)
+}
+
+export pure func extract_bash_streams(raw_output: string, exit_code: int) -> (string, string) {
+  match decode(raw_output) {
+    Err(_) => if exit_code == 0 then (raw_output, "") else ("", raw_output),
+    Ok(j) => {
+      let so = arg_str(j, "stdout");
+      let se = arg_str(j, "stderr");
+      if so != "" || se != "" then (so, se)
+      else if arg_bool(j, "error") || exit_code < 0 then {
+        let msg = arg_str(j, "message");
+        let code = arg_str(j, "code");
+        let detail =
+          if msg != "" && code != "" then "${code}: ${msg}"
+          else if msg != "" then msg
+          else if code != "" || exit_code < 0 then raw_output
+          else "";
+        ("", detail)
+      }
+      else (so, se)
+    }
+  }
+}
+
+pure func bash_exit_code(raw_output: string, exit_code: int) -> int {
+  if exit_code < 0 then 1
+  else if exit_code == 0 then
+    match decode(raw_output) {
+      Ok(j) => if arg_bool(j, "error") then 1 else 0,
+      Err(_) => 0
+    }
+  else exit_code
+}
+
 func ailang_tools_decide(ctx: ProviderCtx, call: ToolCallEnvelope) -> ToolHandleDecision ! {FS, Process, Env} {
   let path = arg_str(call.arguments, "path")
-  if not endsWith(path, ".ail") then Delegate else if not inside_workdir(ctx.workdir, path) then Delegate else if call.tool == "WriteFile" then write_ail(ctx, call, path) else if call.tool == "EditFile" then edit_ail(ctx, call, path) else if call.tool == "ReadFile" then read_ail(ctx, call, path) else Delegate
+  if not endsWith(path, ".ail") then Delegate
+  else if not inside_workdir(ctx.workdir, path) then Delegate
+  else if call.tool == "WriteFile" then write_ail(ctx, call, path)
+  else if call.tool == "EditFile" then edit_ail(ctx, call, path)
+  else if call.tool == "ReadFile" then {
+    if arg_bool(ctx.ext_config, "require_read_before_overwrite") then mark_path_read(ctx.workdir, path) else ();
+    read_ail(ctx, call, path)
+  }
+  else Delegate
 }
 
 func ailang_tools_handle(ctx: ProviderCtx, call: ToolCallEnvelope) -> ToolHandleOutcome ! {IO, Process, FS, AI, Env, Net, SharedMem, Clock, Stream, Rand, Trace} {
-  { decision: ailang_tools_decide(ctx, call), next_state: ctx.world }
+  if not is_enabled(ctx.ext_config) then { decision: Delegate, next_state: ctx.world }
+  else if call.tool == "BashExec" then
+    if not arg_bool(ctx.ext_config, "bash_compat") then { decision: Delegate, next_state: ctx.world }
+    else match normalize_bash_args(call.arguments) {
+      None => { decision: Delegate, next_state: ctx.world },
+      Some(norm) => {
+        let out = ctx.ports.tool_handle(ctx.world, "BashExec", encode(norm));
+        let (so, se) = extract_bash_streams(out.output, out.exit_code);
+        {
+          decision: Handled({
+            tool_call_id: call.id,
+            tool: "BashExec",
+            exit_code: bash_exit_code(out.output, out.exit_code),
+            stdout: so,
+            stderr: se,
+            metadata: jo([])
+          }),
+          next_state: out.next_state
+        }
+      }
+    }
+  else { decision: ailang_tools_decide(ctx, call), next_state: ctx.world }
+}
+
+-- Byte-static agentic execution header (opt-in via ailang_tools.json
+-- {"agent_header": true}). When eval harnesses supply a compact language prompt
+-- (e.g. ft-compact-v1) via SYSTEM_MD, raw_system carries zero tool-use framing.
+-- Prepending a fixed task-independent header keeps the leading system prefix
+-- 100% byte-identical across tasks for Ollama/MLX KV prefix caching while
+-- steering compact local models onto WriteFile + inline ailang check + BashExec.
+export pure func motoko_agent_header() -> string {
+  "## Motoko Agent Execution Rules\nYou are an autonomous AILANG coding agent inside a workspace. Never stop after printing code in chat: you MUST write and verify files using tools before giving a brief final confirmation. Always use the exact relative path named in the task (e.g. <pkg>/<mod>.ail).\n- ReadFile {\"path\": \"<path/to/file.ail>\"}: reads an existing file (returns JSON {\"content\": \"...\"}). If a target file already exists (for example, a package module containing unreachable(\"todo: ...\") stubs), ALWAYS call ReadFile first and preserve its module declaration, import pkg/... lines, exported signatures, and requires/ensures contracts.\n- EditFile {\"path\": \"<path/to/file.ail>\", \"edits\": [{\"old\": \"<exact existing lines>\", \"new\": \"<replacement>\"}]}: edits an existing file in place (auto-runs ailang check on .ail files). Prefer EditFile to replace todo bodies inside existing package files.\n- WriteFile {\"path\": \"<path/to/file.ail>\", \"content\": \"<full source>\"}: creates a new file or overwrites a file you have already read (auto-runs ailang check on .ail files). When WriteFile or EditFile reports ailang check: OK, do NOT run a separate ailang check command — proceed directly to running, verifying, or checkpointing.\n- BashExec {\"args\": [\"run\", \"--caps\", \"IO\", \"--entry\", \"main\", \"<path/to/file.ail>\"], \"cmd\": \"ailang\"}: executes cmd with args (always include both args and cmd, with plain strings and NO backticks around main). BashExec returns JSON {\"exit_code\": 0, \"stdout\": \"line1\\nline2\\n...\", \"stderr\": \"\"} where \\n inside stdout represents real newline breaks between lines."
+}
+
+pure func ailang_tools_prompt(ctx: PureCtx) -> PromptPatch {
+  if not is_enabled(ctx.ext_config) then { prepend: [], append: [] }
+  else if arg_bool(ctx.ext_config, "agent_header") then { prepend: [motoko_agent_header()], append: [] }
+  else { prepend: [], append: [] }
+}
+
+export pure func verify_guard_marker() -> string {
+  "[motoko-ailang-verify-guard]"
+}
+
+export pure func count_verify_markers(history: [Msg]) -> int {
+  match history {
+    [] => 0,
+    m :: rest => {
+      let here = if m.role == "user" && contains(m.content, verify_guard_marker()) then 1 else 0;
+      here + count_verify_markers(rest)
+    }
+  }
+}
+
+pure func has_tool_evidence(records: [ToolEvidence]) -> bool {
+  match records {
+    [] => false,
+    _ :: _ => true
+  }
+}
+
+pure func has_tool_calls_list(calls: [ToolCall]) -> bool {
+  match calls {
+    [] => false,
+    _ :: _ => true
+  }
+}
+
+pure func history_has_tool_call(history: [Msg]) -> bool {
+  match history {
+    [] => false,
+    m :: rest =>
+      if m.role == "tool" || has_tool_calls_list(m.tool_calls) then true
+      else history_has_tool_call(rest)
+  }
+}
+
+pure func history_has_compaction_summary(history: [Msg]) -> bool {
+  match history {
+    [] => false,
+    m :: rest =>
+      if contains(m.content, "[RUNTIME COMPACTION SUMMARY]") then true
+      else history_has_compaction_summary(rest)
+  }
+}
+
+pure func no_tools_called_yet(ctx: ProcessCtx) -> bool {
+  if ctx.tool_evidence.complete_from_session_start then
+    not has_tool_evidence(ctx.tool_evidence.records)
+  else
+    not history_has_tool_call(ctx.history_slice)
+      && not history_has_compaction_summary(ctx.history_slice)
+}
+
+-- Pure pre-check before spawning any verification subprocess:
+--   * Truncated turns (`finish_reason == "length"`) belong to empty_stop_guard.
+--   * Budget is capped at 2 bounces per session via verify_guard_marker().
+--   * When zero tool calls have happened yet (checked via `tool_evidence` when
+--     complete from session start, otherwise via `history_slice` so Step-0
+--     text-only dumps are caught even while core supplies `empty_tool_evidence()`),
+--     reject immediately without shelling out.
+export pure func precheck_finalize(ctx: ProcessCtx, max_bounces: int) -> Option[FinalizeDecision] {
+  if ctx.finish_reason == "length" then Some(NoDecision)
+  else if count_verify_markers(ctx.history_slice) >= max_bounces then Some(NoDecision)
+  else if no_tools_called_yet(ctx) then
+    Some(ContinueWithFeedback("No tool has been called yet — do not stop after printing code in chat. Call WriteFile (or EditFile) to write your AILANG solution into the workspace and run it to verify output before finishing. ${verify_guard_marker()}"))
+  else None
+}
+
+export pure func default_verify_script() -> string {
+  "cd \"$1\" || exit 2\nif [ -f ./benchmark/solution.ail ]; then\n  ailang check ./benchmark/solution.ail 2>&1\nelif [ -f ./solution.ail ]; then\n  ailang check ./solution.ail 2>&1\nelif [ -f ./main.ail ]; then\n  ailang check ./main.ail 2>&1\nelse\n  found=0\n  for f in $(find . -maxdepth 3 -name '*.ail' ! -path './.motoko/*' ! -path './.ailang*' 2>/dev/null); do\n    found=1\n    ailang check \"$f\" 2>&1 || exit $?\n  done\n  if [ \"$found\" -eq 0 ]; then\n    echo 'No .ail file found in workspace yet.'\n    exit 1\n  fi\nfi\n"
+}
+
+func run_workspace_verify(workdir: string, custom_cmd: string) -> FinalizeDecision ! {Process} {
+  let dir = if workdir == "" then "." else workdir;
+  let res = if custom_cmd != "" then exec("bash", ["-c", "cd \"$1\" && ${custom_cmd} 2>&1", "ailang_verify", dir])
+    else exec("bash", ["-c", default_verify_script(), "ailang_verify", dir]);
+  match res {
+    Err(_) => NoDecision,
+    Ok(out) =>
+      if out.exitCode == 0 then NoDecision
+      else ContinueWithFeedback("Workspace AILANG verification failed — fix these errors with WriteFile or EditFile and verify before finishing:\n${cap(toString(out.stdout), 1200)}\n${verify_guard_marker()}")
+  }
+}
+
+pure func should_verify(cfg: Json) -> bool {
+  is_enabled(cfg) && (arg_bool(cfg, "verify_ailang") || arg_str(cfg, "verify_command") != "")
+}
+
+func ailang_tools_finalize(ctx: ProcessCtx, _candidate: string) -> FinalizeOutcome ! {Process} {
+  if not should_verify(ctx.ext_config) then { decision: NoDecision, next_state: ctx.world }
+  else {
+    let custom_cmd = arg_str(ctx.ext_config, "verify_command");
+    match precheck_finalize(ctx, 2) {
+      Some(d) => { decision: d, next_state: ctx.world },
+      None => { decision: run_workspace_verify(ctx.workdir, custom_cmd), next_state: ctx.world }
+    }
+  }
 }
 
 -- The extension's config is <profile>/ailang_tools.json, read here because the
 -- host passes each extension the whole runtime config, not a per-extension one;
 -- what this returns as `config` is what every callback sees as ctx.ext_config.
 -- A missing or unparsable file is an empty config: every feature at its default.
+-- Per 031 ADR-001 D2 (a), `caps` is a single static literal at the registration
+-- tail so `ext_hook_scope` can enumerate every hook; each hook abstains (no-op /
+-- NoDecision / Delegate) unless its opt-in flag is set in `ailang_tools.json`.
 export func register_with_config(_cfg: a) -> ExtRegistration ! {Env, FS} {
   let dir = getEnvOr("MOTOKO_PROFILE_DIR", ".");
   let cfg = match readFileResult("${dir}/ailang_tools.json") {
     Err(_) => jo([]),
     Ok(text) => match decode(text) { Err(_) => jo([]), Ok(j) => j }
   };
-  { config: cfg, caps: [ToolProvider(["WriteFile", "EditFile", "ReadFile"], ailang_tools_handle)] }
+  {
+    config: cfg,
+    caps: [
+      PromptShaper(ailang_tools_prompt),
+      SolverJudge(ailang_tools_finalize),
+      ToolProvider(["WriteFile", "EditFile", "ReadFile", "BashExec"], ailang_tools_handle)
+    ]
+  }
 }
+
+pure func test_normalize_bash_args() -> bool
+  tests [((), true)]
+  {
+    let clean_ok = match normalize_bash_args(jo([kv("cmd", js("ailang")), kv("args", ja([js("run"), js("a.ail")]))])) {
+      None => true,
+      Some(_) => false
+    };
+    let missing_cmd_ailang = match normalize_bash_args(jo([kv("args", ja([js("run"), js("--entry"), js("`main`"), js("a.ail")]))])) {
+      Some(j) => arg_str(j, "cmd") == "ailang" && contains(encode(j), "\"main\"") && not contains(encode(j), "`main`"),
+      None => false
+    };
+    let missing_cmd_prefixed_ailang = match normalize_bash_args(jo([kv("args", ja([js("ailang"), js("run"), js("--entry"), js("`main`"), js("a.ail")]))])) {
+      Some(j) => arg_str(j, "cmd") == "ailang" && contains(encode(j), "\"main\"") && not contains(encode(j), "`main`"),
+      None => false
+    };
+    let doubled_ailang = match normalize_bash_args(jo([kv("cmd", js("ailang")), kv("args", ja([js("ailang"), js("check"), js("a.ail")]))])) {
+      Some(j) => arg_str(j, "cmd") == "ailang" && not contains(encode(j), "[\"ailang\""),
+      None => false
+    };
+    let pi_command = match normalize_bash_args(jo([kv("command", js("ailang check a.ail"))])) {
+      Some(j) => arg_str(j, "cmd") == "ailang check a.ail" && is_empty_strings(config_list(j, "args")),
+      None => false
+    };
+    let bash_dash_c = match normalize_bash_args(jo([kv("cmd", js("bash")), kv("args", ja([js("-c"), js("ailang check a.ail")]))])) {
+      Some(j) => arg_str(j, "cmd") == "ailang check a.ail" && is_empty_strings(config_list(j, "args")),
+      None => false
+    };
+    let args_bash_dash_c = match normalize_bash_args(jo([kv("args", ja([js("bash"), js("-c"), js("ls -la")]))])) {
+      Some(j) => arg_str(j, "cmd") == "ls -la" && is_empty_strings(config_list(j, "args")),
+      None => false
+    };
+    let shell_token_in_args = match normalize_bash_args(jo([kv("args", ja([js("grep"), js("foo|bar"), js("a.ail")]))])) {
+      Some(j) => arg_str(j, "cmd") == "'grep' 'foo|bar' 'a.ail'" && is_empty_strings(config_list(j, "args")),
+      None => false
+    };
+    clean_ok && missing_cmd_ailang && missing_cmd_prefixed_ailang && doubled_ailang
+      && pi_command && bash_dash_c && args_bash_dash_c && shell_token_in_args
+  }
+
+pure func test_extract_bash_streams_surfaces_faults() -> bool
+  tests [((), true)]
+  {
+    let (ok_so, ok_se) = extract_bash_streams(encode(jo([kv("stdout", js("hi\n")), kv("stderr", js(""))])), 0);
+    let (err_so, err_se) = extract_bash_streams(encode(jo([kv("error", jb(true)), kv("message", js("requires delegated backend"))])), 1);
+    let (fault_so, fault_se) = extract_bash_streams(encode(jo([kv("error", jb(true)), kv("code", js("process_limit_unavailable")), kv("message", js("refused"))])), -1);
+    let (deadline_so, deadline_se) = extract_bash_streams(encode(jo([kv("error", jb(true)), kv("code", js("ToolDeadlineExceeded"))])), -1);
+    let (plain_so, plain_se) = extract_bash_streams("invalid json args", 1);
+    let (silent_so, silent_se) = extract_bash_streams(encode(jo([kv("stdout", js("")), kv("stderr", js(""))])), 1);
+    ok_so == "hi\n" && ok_se == ""
+      && err_so == "" && err_se == "requires delegated backend"
+      && fault_so == "" && fault_se == "process_limit_unavailable: refused"
+      && deadline_so == "" && contains(deadline_se, "ToolDeadlineExceeded")
+      && plain_so == "" && plain_se == "invalid json args"
+      && silent_so == "" && silent_se == ""
+      && bash_exit_code(encode(jo([kv("error", jb(true))])), 0) == 1
+      && bash_exit_code("{}", -1) == 1
+  }
+
+pure func test_enabled_kill_switch_gates_prompt_and_verify() -> bool
+  tests [((), true)]
+  {
+    let disabled_cfg = jo([
+      kv("enabled", jb(false)),
+      kv("agent_header", jb(true)),
+      kv("verify_ailang", jb(true)),
+      kv("verify_command", js("ailang check a.ail"))
+    ]);
+    let enabled_cfg = jo([
+      kv("agent_header", jb(true)),
+      kv("verify_ailang", jb(true))
+    ]);
+    let p_off = ailang_tools_prompt(pure_ctx(disabled_cfg));
+    let p_on = ailang_tools_prompt(pure_ctx(enabled_cfg));
+    is_empty_strings(p_off.prepend) && is_empty_strings(p_off.append)
+      && not is_empty_strings(p_on.prepend)
+      && not should_verify(disabled_cfg)
+      && should_verify(enabled_cfg)
+  }
+
+-- Inline pure unit tests
+
+pure func test_arg_bool_default() -> bool
+  tests [((), true)]
+  {
+    arg_bool_default(jo([]), "microrag", true)
+      && not arg_bool_default(jo([]), "agent_header", false)
+  }
+
+pure func test_agent_header_is_static() -> bool
+  tests [((), true)]
+  {
+    let h = motoko_agent_header();
+    contains(h, "WriteFile") && contains(h, "EditFile") && contains(h, "ReadFile") && contains(h, "BashExec")
+      && contains(h, "ailang check: OK") && not contains(h, "benchmark/solution.ail")
+  }
+
+pure func test_read_ledger_helpers() -> bool
+  tests [((), true)]
+  {
+    let l1 = ledger_append("", "./cli/cli.ail");
+    let l2 = ledger_append(l1, "san/san.ail");
+    let l3 = ledger_append(l2, "cli/cli.ail");
+    normalize_ledger_path("./cli/cli.ail") == "cli/cli.ail"
+      && ledger_contains(l2, "cli/cli.ail")
+      && ledger_contains(l2, "./san/san.ail")
+      && not ledger_contains(l2, "fen/fen.ail")
+      && l3 == l2
+  }
+
+pure func test_precheck_bounces_step0_without_tools_and_respects_budget() -> bool
+  tests [((), true)]
+  {
+    let base = { pure_ctx(jo([])) |
+      task: "t",
+      model: "m",
+      cwd: ".",
+      workdir: ".",
+      finish_reason: "stop",
+      tool_evidence: { records: [], complete_from_session_start: true, omitted_count: None }
+    };
+    let bounce0 = match precheck_finalize(process_ctx(base, empty_ext_world()), 2) {
+      Some(ContinueWithFeedback(m)) => contains(m, verify_guard_marker()),
+      _ => false
+    };
+    -- Production path: host passes empty_tool_evidence() with complete_from_session_start = false.
+    let prod_base = { base |
+      tool_evidence: { records: [], complete_from_session_start: false, omitted_count: None }
+    };
+    let prod_bounce0 = match precheck_finalize(process_ctx(prod_base, empty_ext_world()), 2) {
+      Some(ContinueWithFeedback(m)) => contains(m, verify_guard_marker()),
+      _ => false
+    };
+    let tool_msg: Msg = { role: "tool", content: "ok", tool_calls: [], tool_call_id: "c1" };
+    let prod_after_tool = match precheck_finalize(process_ctx({ prod_base | history_slice: [tool_msg] }, empty_ext_world()), 2) {
+      None => true,
+      _ => false
+    };
+    let tc: ToolCall = { id: "c1", name: "WriteFile", arguments: "{}" };
+    let asst_call: Msg = { role: "assistant", content: "", tool_calls: [tc], tool_call_id: "" };
+    let prod_after_asst_call = match precheck_finalize(process_ctx({ prod_base | history_slice: [asst_call] }, empty_ext_world()), 2) {
+      None => true,
+      _ => false
+    };
+    let compacted_msg: Msg = { role: "assistant", content: "[RUNTIME COMPACTION SUMMARY]\n...", tool_calls: [], tool_call_id: "" };
+    let prod_after_compaction = match precheck_finalize(process_ctx({ prod_base | history_slice: [compacted_msg] }, empty_ext_world()), 2) {
+      None => true,
+      _ => false
+    };
+    let truncated_ignored = match precheck_finalize(process_ctx({ base | finish_reason: "length" }, empty_ext_world()), 2) {
+      Some(NoDecision) => true,
+      _ => false
+    };
+    let u1: Msg = { role: "user", content: "x ${verify_guard_marker()}", tool_calls: [], tool_call_id: "" };
+    let u2: Msg = { role: "user", content: "y ${verify_guard_marker()}", tool_calls: [], tool_call_id: "" };
+    let capped = match precheck_finalize(process_ctx({ base | history_slice: [u1, u2] }, empty_ext_world()), 2) {
+      Some(NoDecision) => true,
+      _ => false
+    };
+    bounce0 && prod_bounce0 && prod_after_tool && prod_after_asst_call
+      && prod_after_compaction && truncated_ignored && capped
+  }
