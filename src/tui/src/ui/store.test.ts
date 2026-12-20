@@ -7,7 +7,13 @@ function makeStore(startMs = 1_700_000_000_000) {
   let now = startMs;
   const states: RunState[] = [];
   const store = new MotokoUIStore(
-    { version: "0.2.0", model: "anthropic/claude-sonnet-4-6", profile: "default", extensions: ["scratchpad", "compose"] },
+    {
+      version: "0.2.0",
+      model: "anthropic/claude-sonnet-4-6",
+      profile: "default",
+      ailangVersion: "2026-12-19T12:08:46Z",
+      extensions: ["scratchpad", "compose"],
+    },
     {
       clock: () => now,
       branch: "feat/tern-native-ui",
@@ -43,6 +49,10 @@ describe("MotokoUIStore deterministic event replay (Tier 1)", () => {
     expect(store.runState()).toBe("thinking");
     expect(store.entries().length).toBe(1);
     expect(store.entries()[0]?.kind).toBe("prompt");
+
+    // session_start carrying ailangBuilt="unknown" must not overwrite a known build string
+    store.handleEvent({ type: "session_start", task: "Fix parser bug", model: "claude", ailangBuilt: "unknown" });
+    expect(store.ailangVersion()).toBe("2026-12-19T12:08:46Z");
 
     store.handleEvent({ type: "thinking_stream_start", step: 1, stream_id: "s1", model: "claude" });
     store.handleEvent({ type: "reasoning_delta", step: 1, stream_id: "s1", seq: 0, text_delta: "Checking parse.ail" });

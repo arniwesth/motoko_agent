@@ -1176,8 +1176,8 @@ export class MotokoUIStore {
     if (typeof event.config_profile === "string" && event.config_profile.trim() !== "") {
       this.profile.set(event.config_profile);
     }
-    if (event.ailangBuilt) this.ailangVersion.set(event.ailangBuilt);
-    if (event.brainVersion) this.brainVersion.set(event.brainVersion);
+    if (event.ailangBuilt && event.ailangBuilt !== "unknown") this.ailangVersion.set(event.ailangBuilt);
+    if (event.brainVersion && event.brainVersion !== "unknown") this.brainVersion.set(event.brainVersion);
     if (Array.isArray(event.loaded_extensions)) {
       this.loadedExtensions.set(event.loaded_extensions);
       this.scratchpadActive.set(hasScratchpadExtension(event.loaded_extensions));
