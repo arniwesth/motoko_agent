@@ -36,6 +36,7 @@ import std/string (length, substring, contains, intToStr, join, replace, split, 
 import std/json (Json, decode, encode, get, asString, asNumber, asArray, jo, ja, js, kv)
 import std/option (Option, Some, None)
 import std/result (Ok, Err)
+import std/bytes (fromString)
 import std/process (ProcessError, NotAllowed, NotFound, PermissionDenied,
                     Timeout, OutputLimitExceeded, SpawnFailed, AbnormalExit)
 
@@ -1292,13 +1293,13 @@ export pure func process_error_text(e: ProcessError) -> string
       "`${cmd}` is not in the process allowlist. Motoko was started with `--process-allowlist` and herdr is not on it.",
     PermissionDenied(cmd) =>
       "`${cmd}` exists but is not executable by this user.",
-    Timeout(ms) =>
+    Timeout(ms, _, _) =>
       "The herdr CLI itself did not return within ${intToStr(ms)}ms. Every call this extension makes is a short one, so this points at the herdr server being wedged rather than at the delegate.",
-    OutputLimitExceeded(n) =>
+    OutputLimitExceeded(n, _, _) =>
       "The herdr CLI produced more than ${intToStr(n)} bytes. Answers travel in a file, so this points at `agent read` over a very large scrollback.",
     SpawnFailed(msg) =>
       "The herdr CLI could not be spawned: ${msg}",
-    AbnormalExit(_, signame) =>
+    AbnormalExit(_, signame, _, _) =>
       "The herdr CLI was killed by signal ${signame} before it could answer."
   }
 }
@@ -1330,11 +1331,11 @@ pure func pe_permission_denied(cmd: string) -> string
 
 pure func pe_timeout(ms: int) -> string
   tests [(30000, "The herdr CLI itself did not return within 30000ms. Every call this extension makes is a short one, so this points at the herdr server being wedged rather than at the delegate.")]
-  { process_error_text(Timeout(ms)) }
+  { process_error_text(Timeout(ms, fromString(""), fromString(""))) }
 
 pure func pe_output_limit(n: int) -> string
   tests [(10485760, "The herdr CLI produced more than 10485760 bytes. Answers travel in a file, so this points at `agent read` over a very large scrollback.")]
-  { process_error_text(OutputLimitExceeded(n)) }
+  { process_error_text(OutputLimitExceeded(n, fromString(""), fromString(""))) }
 
 pure func pe_spawn_failed(msg: string) -> string
   tests [("no such file or directory", "The herdr CLI could not be spawned: no such file or directory")]
@@ -1342,7 +1343,7 @@ pure func pe_spawn_failed(msg: string) -> string
 
 pure func pe_abnormal_exit(sig: int, name: string) -> string
   tests [((9, "SIGKILL"), "The herdr CLI was killed by signal SIGKILL before it could answer.")]
-  { process_error_text(AbnormalExit(sig, name)) }
+  { process_error_text(AbnormalExit(sig, name, fromString(""), fromString(""))) }
 
 -- The distinctness assertion itself: seven constructors, seven different
 -- sentences. This is what criterion 6 asks for, asserted rather than eyeballed.

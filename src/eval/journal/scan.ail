@@ -725,10 +725,10 @@ pure func process_error_label(e: ProcessError) -> string {
     NotAllowed(c) => "not allowed: ${c}",
     NotFound(c) => "not found: ${c}",
     PermissionDenied(m) => "permission denied: ${m}",
-    Timeout(ms) => "timeout ${show(ms)}ms",
-    OutputLimitExceeded(n) => "output limit ${show(n)}",
+    Timeout(ms, _, _) => "timeout ${show(ms)}ms",
+    OutputLimitExceeded(n, _, _) => "output limit ${show(n)}",
     SpawnFailed(m) => "spawn failed: ${m}",
-    AbnormalExit(n, s) => "signal ${show(n)} ${s}"
+    AbnormalExit(n, s, _, _) => "signal ${show(n)} ${s}"
   }
 }
 
