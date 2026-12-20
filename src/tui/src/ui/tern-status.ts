@@ -13,7 +13,7 @@
 //   resuming                              -> state=working
 //   parked, suspended_child, suspended    -> state=blocked
 
-import type { RunState } from "../ui.js";
+import type { RunState } from "./helpers/legacy.js";
 
 export type Osc7501State = "idle" | "working" | "blocked";
 

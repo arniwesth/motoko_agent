@@ -19,7 +19,7 @@ import {
   extractTaggedThinkAnswer,
   stripThinkBlocksForLive,
   type RunState,
-} from "../ui.js";
+} from "./helpers/legacy.js";
 import type {
   AgentEvent,
   DelegatedCall,
