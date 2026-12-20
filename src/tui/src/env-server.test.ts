@@ -10,7 +10,7 @@
 //   3. Timeout enforced → completes well before the command's sleep duration
 //   4. GET /health → {status: "ok"}
 
-import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import http from "http";
 import express from "express";
 import { execSync } from "child_process";

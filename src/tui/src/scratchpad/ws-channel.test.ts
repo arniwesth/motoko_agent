@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "@jest/globals";
+import { describe, it, expect, afterEach } from "bun:test";
 import { createServer, type Server } from "http";
 import WebSocket from "ws";
 import { attachScratchpadCellWebSocketServer } from "./ws-channel.js";

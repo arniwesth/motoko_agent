@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "bun:test";
 import { type TerminalCapabilities, resetCapabilitiesCache } from "@mariozechner/pi-tui";
 import { isImageLine } from "@mariozechner/pi-tui/dist/terminal-image.js";
 import {

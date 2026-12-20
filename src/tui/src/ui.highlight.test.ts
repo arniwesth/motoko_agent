@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import chalk from "chalk";
 import { AILANG_RESERVED_KEYWORDS, highlightCodeLines } from "./ui.js";
 

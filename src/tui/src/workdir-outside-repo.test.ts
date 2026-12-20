@@ -1,7 +1,7 @@
 // #195 / #196: a WORKDIR outside the repo (an eval workspace) must still see
 // the repo's profile and model catalogue.
 
-import { afterEach, describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";

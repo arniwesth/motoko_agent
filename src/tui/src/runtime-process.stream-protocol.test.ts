@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { normalizeRuntimeWarning, parseAgentEventLine, providerSelectionModel } from "./runtime-process.js";
 
 describe("stream protocol decoder", () => {

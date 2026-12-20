@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from "@jest/globals";
+import { describe, it, expect, afterEach, beforeEach } from "bun:test";
 import { createHash } from "crypto";
 import * as fs from "fs";
 import * as os from "os";

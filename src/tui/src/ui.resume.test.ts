@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { formatResumedHistory } from "./ui.js";
 
 // PLAN-003 P3 Part 5: the resumed TUI prints the folded history with ADR-003 D6's marker line.

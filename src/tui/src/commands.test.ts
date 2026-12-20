@@ -1,7 +1,7 @@
 // tui/src/commands.test.ts
 //
 // Tests for the slash-command registry and autocomplete provider.
-import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   parseSlashCommand,
   createCommandAutocompleteProvider,

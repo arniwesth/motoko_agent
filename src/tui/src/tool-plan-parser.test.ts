@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { canonicalToolIdentity, extractToolPlanSnapshot, stableCallArgsHash } from "./tool-plan-parser.js";
 
 describe("tool plan parser", () => {
