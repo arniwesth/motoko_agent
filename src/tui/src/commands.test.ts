@@ -38,6 +38,13 @@ describe("parseSlashCommand", () => {
     expect(result!.cmd.name).toBe("abort");
   });
 
+  it("parses /context with no args", () => {
+    const result = parseSlashCommand("/context");
+    expect(result).not.toBeNull();
+    expect(result!.cmd.name).toBe("context");
+    expect(result!.args).toBe("");
+  });
+
   it("returns null for unknown command", () => {
     expect(parseSlashCommand("/something")).toBeNull();
     expect(parseSlashCommand("/unknown arg1 arg2")).toBeNull();
@@ -61,6 +68,7 @@ describe("createCommandAutocompleteProvider", () => {
     expect(result!.items.length).toBeGreaterThanOrEqual(2);
     expect(result!.items.map((i) => i.label)).toContain("/model");
     expect(result!.items.map((i) => i.label)).toContain("/abort");
+    expect(result!.items.map((i) => i.label)).toContain("/context");
   });
 
   it("filters command names by prefix", async () => {

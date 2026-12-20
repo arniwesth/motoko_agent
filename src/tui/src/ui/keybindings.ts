@@ -24,6 +24,17 @@ export function handleGlobalKey(key: KeyEvent, store: MotokoUIStore): boolean {
     return store.handleEscape();
   }
 
+  if (store.contextOverlay() !== null) {
+    if (key.id === "up" || key.id === "k") {
+      store.moveContextCategory(-1);
+      return true;
+    }
+    if (key.id === "down" || key.id === "j") {
+      store.moveContextCategory(1);
+      return true;
+    }
+  }
+
   if (key.id === "ctrl+o") {
     store.toggleExpandCards();
     return true;

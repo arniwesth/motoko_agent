@@ -73,6 +73,19 @@ export function Composer({
 
   const handleEditorKey = (key: KeyEvent): boolean => {
     if (key.kind === "release") return false;
+    if (store.contextOverlay() !== null) {
+      if (key.id === "ctrl+c") return false;
+      if (key.id === "escape") return store.handleEscape();
+      if (key.id === "up" || key.id === "k") {
+        store.moveContextCategory(-1);
+        return true;
+      }
+      if (key.id === "down" || key.id === "j") {
+        store.moveContextCategory(1);
+        return true;
+      }
+      return true;
+    }
     const comp = store.completion();
 
     if (comp && comp.items.length > 0) {
@@ -142,10 +155,7 @@ export function Composer({
       tone={() => (store.isWaiting() ? "pending" : undefined)}
       gap="xs"
     >
-      <Show when={() => {
-        const u = store.contextUsage();
-        return u && u.limit > 0 ? u : null;
-      }}>
+      <Show when={store.contextBar}>
         {(u) => {
           const share = Math.max(0, Math.min(1, u.tokensEst / u.limit));
           const pct = Math.round(share * 100);
@@ -158,7 +168,9 @@ export function Composer({
               label={`${pct}%`}
               total={compactTokens(u.limit)}
               thresholds={{ warn: 0.6, bad: 0.85 }}
-              title={`Context ${pct}% used (${compactTokens(u.tokensEst)} of ${compactTokens(u.limit)} tokens)`}
+              title={`Context ${pct}% used (${compactTokens(u.tokensEst)} of ${compactTokens(u.limit)} tokens) — click or /context to inspect`}
+              actions={{ click: "context.open" }}
+              onAction={() => store.openContextOverlay()}
             />
           );
         }}
@@ -201,7 +213,7 @@ export function Composer({
             if (store.isParked()) return "Type operator input to wake…";
             if (store.runState() === "suspended") return "Send \"continue\" to resume this run…";
             if (store.isWaiting()) return "Task running — Esc to interrupt, /abort to stop…";
-            return "Ask Motoko anything… (/model, /profile, /restart)";
+            return "Ask Motoko anything… (/model, /profile, /context, /restart)";
           }}
           prompt={[{ t: "› ", s: "accent strong" }]}
           sendable={store.isSendable}

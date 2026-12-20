@@ -17,6 +17,7 @@ import {
 import type { MotokoUI } from "../contract.js";
 import type { MotokoUIStore } from "../store.js";
 import { Composer } from "./Composer.js";
+import { ContextOverlay } from "./ContextOverlay.js";
 import { PickerOverlay } from "./PickerOverlay.js";
 import { TranscriptItem } from "./TranscriptItem.js";
 import { TrayDock } from "./TrayDock.js";
@@ -102,6 +103,7 @@ export function createMotokoSurface(
           }}
         />
         <WorkTapeOverlay store={store} now={now} />
+        <ContextOverlay store={store} />
         <Show when={store.toastMessage}>
           {(toast) => (
             <toast

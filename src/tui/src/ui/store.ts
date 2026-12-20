@@ -34,6 +34,13 @@ import { waitKind, type DelegateWait, type TimerWait, type WaitDescriptor } from
 import type { MotokoUI, MotokoUIOptions } from "./contract.js";
 import { registerScratchpadImage, type RegisteredImageBlob } from "./blobs.js";
 import {
+  computeContextBreakdown,
+  resolveCatalogContextLimit,
+  type ContextBreakdown,
+  type ContextCategoryId,
+  type StaticContextProbe,
+} from "./context-breakdown.js";
+import {
   classifyToolCall,
   formatDiffMetaStat,
   inferLangFromPath,
@@ -78,6 +85,7 @@ export interface MotokoUIStoreDeps {
   readonly onRunState?: (state: RunState) => void;
   readonly registerImage?: (data: unknown, mime?: string, cwd?: string) => RegisteredImageBlob | null;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly staticContextProbe?: StaticContextProbe;
 }
 
 function isWaitingRunState(state: RunState): boolean {
@@ -150,6 +158,9 @@ export class MotokoUIStore {
   readonly awaitingTask: Signal<boolean> = signal(false);
   readonly taskDone: Signal<boolean> = signal(false);
   readonly contextUsage: Signal<{ tokensEst: number; limit: number } | undefined> = signal(undefined);
+  readonly contextLimit: Signal<number> = signal(0);
+  readonly contextOverlay: Signal<ContextBreakdown | null> = signal(null);
+  readonly contextSelectedId: Signal<ContextCategoryId> = signal<ContextCategoryId>("systemPrompt");
   readonly memoryLabel: Signal<string> = signal("");
   readonly slowHint: Signal<string | null> = signal(null);
   readonly composeFooterStatus: Signal<string> = signal("");
@@ -197,11 +208,14 @@ export class MotokoUIStore {
   readonly workingLabel: Accessor<string>;
   readonly trayItems: Accessor<readonly TrayItemModel[]>;
   readonly trayQuiet: Accessor<boolean>;
+  readonly contextBar: Accessor<{ tokensEst: number; limit: number } | null>;
 
   // ── Internal bookkeeping ─────────────────────────────────────────────────
   private readonly now: () => number;
   private readonly onRunState?: (state: RunState) => void;
   private readonly registerImage: (data: unknown, mime?: string, cwd?: string) => RegisteredImageBlob | null;
+  private readonly env: Readonly<Record<string, string | undefined>>;
+  private readonly staticContextProbe?: StaticContextProbe;
   private readonly finalOnly: boolean;
   private readonly composeAutoCollapse: boolean;
   private readonly composeVerbose: boolean;
@@ -244,11 +258,20 @@ export class MotokoUIStore {
     this.onRunState = deps.onRunState;
     this.registerImage = deps.registerImage ?? registerScratchpadImage;
     const env = deps.env ?? process.env;
+    this.env = env;
+    this.staticContextProbe = deps.staticContextProbe;
 
     this.version = options.version ?? "0.0.0";
     this.branch = signal(deps.branch ?? "");
     this.ailangVersion = signal(options.ailangVersion ?? "unknown");
     this.model = signal(options.model ?? "");
+    const initialLimit =
+      deps.staticContextProbe && typeof deps.staticContextProbe.profileContextLimit === "number"
+        ? deps.staticContextProbe.profileContextLimit
+        : deps.staticContextProbe
+          ? deps.staticContextProbe.catalogLimit
+          : resolveCatalogContextLimit(options.model ?? "", env as NodeJS.ProcessEnv);
+    if (initialLimit > 0) this.contextLimit.set(initialLimit);
     this.profile = signal(options.profile ?? "default");
     const initExts = options.extensions ?? [];
     this.loadedExtensions = signal(initExts);
@@ -267,7 +290,7 @@ export class MotokoUIStore {
       return s === "parked" || s === "suspended_child";
     });
     this.isSendable = computed(() => {
-      if (this.picker() !== null || this.tapeOpen()) return false;
+      if (this.picker() !== null || this.tapeOpen() || this.contextOverlay() !== null) return false;
       const s = this.runState();
       return (
         this.awaitingTask() ||
@@ -399,6 +422,14 @@ export class MotokoUIStore {
     this.trayQuiet = computed(() =>
       !this.trayItems().some((item) => item.status === "running" || item.status === "queued" || item.status === "failed"),
     );
+
+    this.contextBar = computed(() => {
+      const u = this.contextUsage();
+      if (u && u.limit > 0) return u;
+      const limit = this.contextLimit();
+      if (limit > 0) return { tokensEst: u?.tokensEst ?? 0, limit };
+      return null;
+    });
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -509,6 +540,8 @@ export class MotokoUIStore {
     batch(() => {
       this.model.set(next);
       this.picker.set(null);
+      const nextLimit = resolveCatalogContextLimit(next, this.env as NodeJS.ProcessEnv);
+      if (nextLimit > 0) this.contextLimit.set(nextLimit);
       this.pushEntry({
         kind: "notice",
         id: this.mintId("n"),
@@ -744,6 +777,7 @@ export class MotokoUIStore {
       restartWithProfile: (p) => this.restartWithProfile(p),
       showModelPicker: () => this.onRequestModelPicker?.(),
       showProfilePicker: () => this.onRequestProfilePicker?.(),
+      showContextOverlay: () => this.openContextOverlay(),
       stop: () => {},
     };
   }
@@ -759,6 +793,10 @@ export class MotokoUIStore {
 
   /** Handle Esc in priority order: overlay -> completion -> tray peek -> interrupt. Returns true if consumed. */
   handleEscape(): boolean {
+    if (this.contextOverlay() !== null) {
+      this.contextOverlay.set(null);
+      return true;
+    }
     if (this.tapeOpen()) {
       this.tapeOpen.set(false);
       return true;
@@ -917,6 +955,54 @@ export class MotokoUIStore {
     this.picker.set(null);
   }
 
+  // ── Context window inspector overlay ─────────────────────────────────────
+
+  openContextOverlay(override?: ContextBreakdown): void {
+    const usage = this.contextUsage();
+    const breakdown =
+      override ??
+      computeContextBreakdown({
+        model: this.model(),
+        profile: this.profile(),
+        cwd: this.cwd,
+        loadedExtensions: this.loadedExtensions(),
+        entries: this.entries(),
+        runtimeTokensEst: usage?.tokensEst,
+        runtimeLimit: usage?.limit || this.contextLimit(),
+        env: this.env as NodeJS.ProcessEnv,
+        staticProbe: this.staticContextProbe,
+      });
+    const firstValid =
+      breakdown.categories.find((c) => c.id === this.contextSelectedId())?.id ??
+      breakdown.categories[0]?.id ??
+      "systemPrompt";
+    batch(() => {
+      this.picker.set(null);
+      this.tapeOpen.set(false);
+      this.completion.set(null);
+      this.contextSelectedId.set(firstValid);
+      this.contextOverlay.set(breakdown);
+    });
+  }
+
+  closeContextOverlay(): void {
+    this.contextOverlay.set(null);
+  }
+
+  selectContextCategory(id: ContextCategoryId): void {
+    this.contextSelectedId.set(id);
+  }
+
+  moveContextCategory(delta: number): void {
+    const ov = this.contextOverlay();
+    if (!ov || ov.categories.length === 0) return;
+    const idx = ov.categories.findIndex((c) => c.id === this.contextSelectedId());
+    const start = idx === -1 ? 0 : idx;
+    const next = (start + delta + ov.categories.length) % ov.categories.length;
+    const target = ov.categories[next];
+    if (target) this.contextSelectedId.set(target.id);
+  }
+
   // ── Tray & Tape actions ──────────────────────────────────────────────────
 
   handleTrayAction(act: string, value?: string): void {
@@ -956,6 +1042,7 @@ export class MotokoUIStore {
           break;
         case "context_usage":
           this.contextUsage.set({ tokensEst: event.tokens_est, limit: event.limit });
+          if (event.limit > 0) this.contextLimit.set(event.limit);
           this.step.set(event.step);
           break;
         case "thinking_stream_start":
@@ -1154,7 +1241,11 @@ export class MotokoUIStore {
         case "history_appended":
         case "history_replaced":
         case "state_delta":
+          break;
         case "context_limit_resolved":
+          if (typeof event.context_limit === "number" && event.context_limit > 0) {
+            this.contextLimit.set(event.context_limit);
+          }
           break;
       }
     });
@@ -1170,7 +1261,13 @@ export class MotokoUIStore {
     } else {
       this.setRunState("idle");
     }
-    if (event.model) this.model.set(event.model);
+    if (event.model) {
+      this.model.set(event.model);
+      if (this.contextLimit() <= 0) {
+        const limit = resolveCatalogContextLimit(event.model, this.env as NodeJS.ProcessEnv);
+        if (limit > 0) this.contextLimit.set(limit);
+      }
+    }
     if (typeof event.config_profile === "string" && event.config_profile.trim() !== "") {
       this.profile.set(event.config_profile);
     }
@@ -2234,9 +2331,12 @@ export class MotokoUIStore {
       this.trayPeekRef.set(null);
       this.tapeOpen.set(false);
       this.picker.set(null);
+      this.contextOverlay.set(null);
+      this.contextSelectedId.set("systemPrompt");
       this.completion.set(null);
       this.toastMessage.set(null);
       this.contextUsage.set(undefined);
+      this.contextLimit.set(0);
       this.memoryLabel.set("");
       this.slowHint.set(null);
       this.composeFooterStatus.set("");

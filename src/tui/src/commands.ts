@@ -136,10 +136,29 @@ const profileCommand: SlashCommand = {
 };
 
 // ---------------------------------------------------------------------------
+// Command: /context
+// ---------------------------------------------------------------------------
+
+const contextCommand: SlashCommand = {
+  name: "context",
+  description: "Inspect context window usage breakdown",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showContextOverlay();
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Public registry
 // ---------------------------------------------------------------------------
 
-export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [modelCommand, abortCommand, restartCommand, profileCommand];
+export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
+  modelCommand,
+  abortCommand,
+  restartCommand,
+  profileCommand,
+  contextCommand,
+];
 
 // ---------------------------------------------------------------------------
 // Parsing helpers

@@ -40,6 +40,7 @@ export interface MotokoUI {
   restartWithProfile(profile: string): void;
   showModelPicker(): void;
   showProfilePicker(): void;
+  showContextOverlay(): void;
 
   stop(): void;
 }

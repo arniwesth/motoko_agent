@@ -240,6 +240,10 @@ export class AgentUI implements MotokoUI {
     });
   }
 
+  showContextOverlay(): void {
+    this.store.openContextOverlay();
+  }
+
   stop(): void {
     if (this.hostStopped) return;
     this.hostStopped = true;

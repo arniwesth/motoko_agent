@@ -294,4 +294,88 @@ describe("Motoko surface ANSI terminal backend (Tier 3)", () => {
 
     term.dispose();
   });
+
+  it("opens /context overlay with stacked meter parts, navigates categories, and closes on Esc", () => {
+    const store = new MotokoUIStore(
+      {
+        version: "0.2.0",
+        model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+        profile: "default",
+        extensions: ["compaction_ai", "scratchpad"],
+      },
+      {
+        staticContextProbe: {
+          systemPromptItems: [{ label: "SYSTEM.md", detail: "3,108 bytes", tokens: 777 }],
+          instructionItems: [{ label: "AGENTS.md", detail: "1,960 bytes", tokens: 490 }],
+          skillItems: [],
+          profileContextLimit: null,
+          autoCompactPct: 75,
+          compactorName: "compaction_ai",
+          catalogLimit: 1_048_576,
+        },
+      },
+    );
+    store.setAwaitingTask(true);
+
+    const { surface, focusEditor } = createMotokoSurface(store);
+    const term = createTestTerminal(() => ({}), {
+      surface,
+      columns: 110,
+      rows: 34,
+      onKey: (k) => handleGlobalKey(k, store),
+    });
+    focusEditor();
+
+    // Composer context bar is available from resolved catalog limit even before turn 1
+    expect(store.contextBar()?.limit).toBe(1_048_576);
+
+    // Open via /context slash command
+    term.type("/context");
+    term.press("enter");
+    term.render();
+
+    expect(store.contextOverlay()).not.toBeNull();
+    expect(store.contextSelectedId()).toBe("systemPrompt");
+
+    // Verify TSP layer contains canonical omp.overlay.report + stacked <meter parts marks>
+    const env = staticEnvironment(PLAIN_THEME, { now: CORPUS_NOW });
+    const allNodes = surface.layer().flatMap((n) => collectNodes(describeTree(n, env, 110)));
+    const reportOverlay = allNodes.find(
+      (n) => n.k === "overlay" && (n.p as Record<string, unknown> | undefined)?.role === "omp.overlay.report",
+    );
+    expect(reportOverlay).toBeDefined();
+
+    const stackedMeter = allNodes.find((n) => {
+      if (n.k !== "meter") return false;
+      const p = n.p as Record<string, unknown> | undefined;
+      return Array.isArray(p?.parts) && (p.parts as unknown[]).length >= 3 && Array.isArray(p?.marks);
+    });
+    expect(stackedMeter).toBeDefined();
+
+    // ANSI screen renders key labels
+    const screen = term.screen().join("\n");
+    expect(screen).toContain("System Prompt");
+    expect(screen).toContain("Auto-Compact Buffer");
+    expect(screen).toContain("Free Space");
+
+    // Arrow navigation moves category selection
+    term.press("down");
+    expect(store.contextSelectedId()).toBe("instructionFiles");
+    term.press("up");
+    expect(store.contextSelectedId()).toBe("systemPrompt");
+
+    // Ctrl+C still passes through to global abort while overlay is open
+    let overlayAborts = 0;
+    store.onAbort = () => {
+      overlayAborts += 1;
+    };
+    term.press("ctrl+c");
+    expect(overlayAborts).toBe(1);
+
+    // Esc closes overlay without interrupting
+    term.press("escape");
+    expect(store.contextOverlay()).toBeNull();
+
+    term.dispose();
+  });
 });
