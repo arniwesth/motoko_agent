@@ -163,7 +163,9 @@ pure func answer_with_finish(finish_reason: string, content: string) -> Result[S
 -- Cap consecutive blind retries on invalid_tool_output / tool-parse errors so
 -- deterministic schema rejections cannot burn a full max_retries=8 budget
 -- resending the exact same payload.
-export pure func default_max_blind_tool_error_retries() -> int { 2 }
+export pure func default_max_blind_tool_error_retries() -> int
+  ensures { result > 0 }
+  { 2 }
 
 export pure func should_retry_invalid_tool_output(prior_retries: int, max_blind_retries: int) -> bool
   ensures { not result || (max_blind_retries > 0 && prior_retries < max_blind_retries) }
