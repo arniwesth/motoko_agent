@@ -58,6 +58,7 @@ export interface NativeToolResult {
   stdout?: string;
   stderr?: string;
   truncated?: boolean;
+  payload?: Record<string, unknown>;
 }
 
 export type ToolResultsPhase = "running" | "progress" | "done";

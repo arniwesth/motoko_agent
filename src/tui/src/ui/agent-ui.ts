@@ -15,6 +15,7 @@ import type { MotokoUI, MotokoUIOptions } from "./contract.js";
 import { handleGlobalKey } from "./keybindings.js";
 import { MotokoUIStore } from "./store.js";
 import { TernStatusReporter } from "./tern-status.js";
+import { ensureTernAilangSyntaxInstalled } from "./tern-syntax.js";
 import { MOTOKO_SURFACE_CSS, resolvePiTuiTheme } from "./theme.js";
 import { createMotokoSurface, type MotokoSurfaceHandle } from "./views/AppSurface.js";
 
@@ -85,9 +86,20 @@ export class AgentUI implements MotokoUI {
           return;
         }
         this.host = host;
+        let syntaxChecked = false;
         effect(() => {
           this.hasTray.set(host.feature("tray"));
           this.checkoutShown.set(host.checkoutShown());
+          if (host.native && !syntaxChecked) {
+            syntaxChecked = true;
+            const res = ensureTernAilangSyntaxInstalled();
+            if (res.status === "installed" || res.status === "updated") {
+              this.store.showToast(
+                `${res.status === "installed" ? "Installed" : "Updated"} AILANG syntax for Tern — run \`tern restart\` once to enable native AILANG colors.`,
+                "info",
+              );
+            }
+          }
         });
         this.surfaceHandle.focusEditor();
       })

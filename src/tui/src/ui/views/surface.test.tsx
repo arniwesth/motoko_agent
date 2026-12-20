@@ -152,6 +152,14 @@ describe("Motoko surface TSP corpus (Tier 2)", () => {
     expect((diffNode?.p as Record<string, unknown>)?.path).toBe("src/core/parse.ail");
     expect((diffNode?.p as Record<string, unknown>)?.lang).toBe("ailang");
 
+    const scratchpadCode = mainNodes.find(
+      (n) =>
+        n.k === "code" &&
+        (n.p as Record<string, unknown>)?.lang === "ailang" &&
+        String((n.p as Record<string, unknown>)?.text ?? "").includes("export pure func clamp"),
+    );
+    expect(scratchpadCode).toBeDefined();
+
     const imageNode = mainNodes.find((n) => n.k === "image");
     expect(imageNode).toBeDefined();
     expect(typeof (imageNode?.p as Record<string, unknown>)?.blob).toBe("string");

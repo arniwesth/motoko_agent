@@ -352,4 +352,59 @@ describe("MotokoUIStore deterministic event replay (Tier 1)", () => {
     expect(store.runState()).toBe("suspended");
     expect(store.taskDone()).toBe(true);
   });
+
+  it("extracts ReadFile content and EditFile diff from real AILANG v1.1.0 native_tool_results payloads", () => {
+    const { store } = makeStore();
+    store.handleEvent({
+      type: "native_tool_calls",
+      request_id: "step-0",
+      tool_calls: [
+        { id: "r1", tool: "ReadFile", arguments: { path: "src/core/tool_fault.ail", start: 1, end: 10 } },
+        { id: "e1", tool: "EditFile", arguments: { path: "src/core/tool_fault.ail", edits: [{ old: "a", new: "b" }] } },
+      ],
+    });
+    store.handleEvent({
+      type: "native_tool_results",
+      request_id: "step-0",
+      results: [
+        {
+          tool_call_id: "r1",
+          exit_code: 0,
+          stdout: "",
+          stderr: "",
+          truncated: true,
+          payload: {
+            tool: "ReadFile",
+            path: "src/core/tool_fault.ail",
+            content: "module src/core/tool_fault\nexport pure func fault_key() -> string = \"fault\"",
+            truncated: true,
+          },
+        },
+        {
+          tool_call_id: "e1",
+          exit_code: 0,
+          stdout: "",
+          stderr: "",
+          payload: {
+            tool: "EditFile",
+            path: "src/core/tool_fault.ail",
+            diff: "--- a/src/core/tool_fault.ail\n+++ b/src/core/tool_fault.ail\n@@ -1,2 +1,2 @@\n-let x = 1\n+let x = 2\n",
+          },
+        },
+      ],
+    });
+
+    const tools = store.entries().filter((e) => e.kind === "tool").map((e) => e.tool);
+    const readTool = tools.find((t) => t.tspName === "read");
+    const editTool = tools.find((t) => t.tspName === "edit");
+
+    expect(readTool?.codeLang).toBe("ailang");
+    expect(readTool?.stdout()).toContain("module src/core/tool_fault");
+    expect(readTool?.truncated()).toBe(true);
+
+    expect(editTool?.codeLang).toBe("ailang");
+    expect(editTool?.diff()?.additions).toBe(1);
+    expect(editTool?.diff()?.deletions).toBe(1);
+    expect(editTool?.meta()).toEqual(["+1 −1"]);
+  });
 });

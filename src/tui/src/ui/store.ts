@@ -1737,11 +1737,50 @@ export class MotokoUIStore {
     }
   }
 
+  private extractNativeResultStreams(r: NativeToolResult): { stdout: string; stderr: string; truncated: boolean } {
+    const payload = r.payload;
+    let stdout = r.stdout ?? "";
+    let stderr = r.stderr ?? "";
+    const truncated = Boolean(r.truncated || payload?.truncated === true);
+
+    if (stdout.length === 0 && payload && typeof payload === "object") {
+      if (typeof payload.diff === "string" && payload.diff.trim().length > 0) {
+        stdout = payload.diff;
+      } else if (typeof payload.content === "string" && payload.content.length > 0) {
+        stdout = payload.content;
+      } else if (Array.isArray(payload.matches) && payload.matches.length > 0) {
+        const lines: string[] = [];
+        for (const m of payload.matches) {
+          if (!m || typeof m !== "object") continue;
+          const rec = m as Record<string, unknown>;
+          const p = typeof rec.path === "string" ? rec.path : "";
+          const ln = typeof rec.line === "number" ? `:${rec.line}` : "";
+          const txt = typeof rec.text === "string" ? rec.text : "";
+          if (p || txt) lines.push(`${p}${ln}${p && txt ? ": " : ""}${txt}`);
+        }
+        stdout = lines.join("\n");
+      } else if (typeof payload.stdout === "string" && payload.stdout.length > 0) {
+        stdout = payload.stdout;
+      }
+    }
+
+    if (stderr.length === 0 && payload && typeof payload === "object") {
+      if (typeof payload.stderr === "string" && payload.stderr.length > 0) {
+        stderr = payload.stderr;
+      } else if (payload.error === true && typeof payload.message === "string" && payload.message.length > 0) {
+        stderr = payload.message;
+      }
+    }
+
+    return { stdout, stderr, truncated };
+  }
+
   private onNativeToolResults(requestId: string, results: NativeToolResult[]): void {
     for (const r of results) {
       const callId = this.normalizeCallId(r.tool_call_id);
       const key = `${requestId}:${callId}`;
-      this.applySingleToolResult(key, r.exit_code, r.stdout ?? "", r.stderr ?? "", r.truncated ?? false);
+      const { stdout, stderr, truncated } = this.extractNativeResultStreams(r);
+      this.applySingleToolResult(key, r.exit_code, stdout, stderr, truncated);
     }
     this.refreshReadGroup(requestId);
   }

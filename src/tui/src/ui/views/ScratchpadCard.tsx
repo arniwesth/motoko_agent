@@ -40,6 +40,17 @@ function cellBadges(view: ScratchpadCellView): Array<{ text: string; tone?: TspT
   return badges;
 }
 
+function scratchpadCodeLang(language: string): string {
+  const lower = language.trim().toLowerCase();
+  if (lower === "ail" || lower === "ailang") return "ailang";
+  if (lower === "py" || lower === "python") return "python";
+  if (lower === "js" || lower === "javascript") return "javascript";
+  if (lower === "ts" || lower === "typescript") return "typescript";
+  if (lower === "lean" || lower === "lean4") return "lean";
+  if (lower === "sh" || lower === "bash" || lower === "zsh") return "bash";
+  return lower || "text";
+}
+
 function ScratchpadCellBlock({ view }: { readonly view: ScratchpadCellView }): JSXNode {
   const { cell, images } = view;
   const ok = cell.exit_code === 0 && !cell.error;
@@ -61,6 +72,16 @@ function ScratchpadCellBlock({ view }: { readonly view: ScratchpadCellView }): J
             <badge key={`b.${i}`} text={b.text} tone={b.tone} />
           ))}
         </row>
+
+        {typeof cell.code === "string" && cell.code.trim().length > 0 && (
+          <code
+            key={`code.${cell.index}`}
+            text={cell.code}
+            lang={scratchpadCodeLang(cell.language)}
+            numbers={true}
+            preview={{ lines: 8 }}
+          />
+        )}
 
         {ailangFns.length > 0 && (
           <kv

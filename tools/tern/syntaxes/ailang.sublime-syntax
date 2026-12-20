@@ -1,22 +1,54 @@
 %YAML 1.2
 ---
-# Sublime Syntax for AILANG (.ail) — used by Tern for code blocks, diffs, and file blocks.
-# Install into Tern's `<config>/syntaxes/ailang.sublime-syntax` (Settings -> Advanced -> Syntaxes folder).
+# Sublime Syntax for AILANG (.ail) — native syntax highlighting in Tern
+# for code blocks, diffs, Markdown fences (```ailang / ```ail), and file blocks.
+#
+# Scopes use Tern's themed prefix set (`tern docs guides/syntaxes`):
+#   comment, string, constant.numeric, constant.language,
+#   constant.character.escape, keyword, storage.type,
+#   entity.name.function, entity.name.type, support.type,
+#   variable, punctuation.
+#
+# Install path (auto-installed by Motoko when running in Tern, or via
+# `cd src/tui && bun run tern:install-syntax`):
+#   macOS:   ~/Library/Application Support/Tern/syntaxes/ailang.sublime-syntax
+#   Linux:   ~/.config/tern/syntaxes/ailang.sublime-syntax
+#   Windows: %APPDATA%\Tern\syntaxes\ailang.sublime-syntax
 name: AILANG
-file_extensions: [ail]
+file_extensions: [ail, ailang]
 scope: source.ailang
 
 contexts:
   main:
+    # Line comments (-- Haskell/AILANG style and // C style)
     - match: '--.*$'
       scope: comment.line.double-dash.ailang
     - match: '//.*$'
       scope: comment.line.double-slash.ailang
+
+    # Block comments ({- ... -} and /* ... */)
+    - match: '\{-'
+      scope: comment.block.ailang
+      push: block_comment_brace
+    - match: '/\*'
+      scope: comment.block.ailang
+      push: block_comment_slash
+
+    # Strings and character literals
     - match: '"'
+      scope: string.quoted.double.ailang
       push: double_string
     - match: "'"
+      scope: string.quoted.single.ailang
       push: single_string
 
+    # Module & import paths: module src/core/tool_fault, import std/bytes (...)
+    - match: '\b(module|import)\s+([A-Za-z_][A-Za-z0-9_/\-.]*)'
+      captures:
+        1: keyword.control.import.ailang
+        2: entity.name.type.module.ailang
+
+    # Function declarations
     - match: '\b(export)\s+(pure)\s+(func)\s+([a-z_][A-Za-z0-9_]*)'
       captures:
         1: keyword.control.export.ailang
@@ -37,38 +69,76 @@ contexts:
       captures:
         1: storage.type.function.ailang
         2: entity.name.function.ailang
-    - match: '\b(export\s+)?(type)\s+([A-Z][A-Za-z0-9_]*)'
+
+    # Type / class / instance declarations
+    - match: '\b(export)\s+(type|class|instance)\s+([A-Z][A-Za-z0-9_]*)'
       captures:
         1: keyword.control.export.ailang
         2: storage.type.ailang
         3: entity.name.type.ailang
+    - match: '\b(type|class|instance)\s+([A-Z][A-Za-z0-9_]*)'
+      captures:
+        1: storage.type.ailang
+        2: entity.name.type.ailang
 
-    - match: '\b(?:if|then|else|match|with|select|timeout|let|letrec|in|func|pure|export|import|module|extern|as|type|class|instance|forall|exists|deriving|test|tests|property|properties|assert|requires|ensures|invariant|spawn|parallel|channel|send|recv|and|or|not)\b'
+    # Verification contracts & inline tests
+    - match: '\b(?:requires|ensures|invariant|assert|forall|exists|tests|test|property|properties)\b'
+      scope: keyword.control.contract.ailang
+
+    # Special contract return variable
+    - match: '\bresult\b'
+      scope: variable.language.result.ailang
+
+    # Language keywords
+    - match: '\b(?:if|then|else|match|with|case|of|let|letrec|in|rec|func|pure|export|import|module|extern|as|type|class|instance|where|do|deriving|select|timeout|spawn|parallel|channel|send|recv|and|or|not)\b'
       scope: keyword.control.ailang
 
+    # Booleans & built-in constants
     - match: '\b(?:true|false)\b'
       scope: constant.language.boolean.ailang
 
-    - match: '\b(?:int|float|bool|string|char|unit)\b'
+    # Primitive types
+    - match: '\b(?:int|float|bool|string|char|unit|bytes)\b'
       scope: storage.type.primitive.ailang
 
-    - match: '\b(?:Option|Result|List|Tuple|Array|Json|AI|Debug|Env|FS|IO|Net|Process|SharedMem|Stream)\b'
+    # Built-in stdlib types & AILANG effect capabilities
+    - match: '\b(?:Option|Result|List|Tuple|Array|Map|Json|AI|Clock|Debug|Env|FS|IO|Net|Process|Rand|SharedMem|Stream|Trace)\b'
       scope: support.type.ailang
 
+    # ADT constructors & user-defined types (PascalCase)
     - match: '\b[A-Z][A-Za-z0-9_]*\b'
       scope: entity.name.type.constructor.ailang
 
+    # Function calls: foo(...)
+    - match: '\b([a-z_][A-Za-z0-9_]*)(?=\s*\()'
+      scope: entity.name.function.call.ailang
+
+    # Typed parameters & record field keys: name: type / field: value
+    - match: '\b([a-z_][A-Za-z0-9_]*)\s*(:)(?!:)'
+      captures:
+        1: variable.parameter.ailang
+        2: punctuation.separator.ailang
+
+    # Numeric literals (hex, float, int)
     - match: '\b(?:0x[0-9A-Fa-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?)\b'
       scope: constant.numeric.ailang
 
-    - match: '->|=>|::|\+\+|==|!=|<=|>=|&&|\|\|'
-      scope: punctuation.operator.ailang
+    # Operators (effects `!`, arrows, comparisons, arithmetic, cons/concat)
+    - match: '->|=>|::|\+\+|==|!=|<=|>=|&&|\|\||[=+\-*/%<>!|&]'
+      scope: keyword.operator.ailang
+
+    # Punctuation & delimiters
+    - match: '[{}()\[\],;.]'
+      scope: punctuation.ailang
 
   double_string:
     - meta_scope: string.quoted.double.ailang
-    - match: '\\.'
+    - match: '\\(?:u\{[0-9A-Fa-f]+\}|.)'
       scope: constant.character.escape.ailang
     - match: '"'
+      scope: string.quoted.double.ailang
+      pop: true
+    - match: '$'
       pop: true
 
   single_string:
@@ -76,4 +146,21 @@ contexts:
     - match: '\\.'
       scope: constant.character.escape.ailang
     - match: "'"
+      scope: string.quoted.single.ailang
+      pop: true
+    - match: '$'
+      pop: true
+
+  block_comment_brace:
+    - meta_scope: comment.block.ailang
+    - match: '\{-'
+      push: block_comment_brace
+    - match: '-\}'
+      scope: comment.block.ailang
+      pop: true
+
+  block_comment_slash:
+    - meta_scope: comment.block.ailang
+    - match: '\*/'
+      scope: comment.block.ailang
       pop: true
