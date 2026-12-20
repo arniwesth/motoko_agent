@@ -7,6 +7,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { registerBlob } from "@oh-my-pi/pi-tui/native/blobs";
+import {
+  MOTOKO_HEADER_PNG_BASE64,
+  MOTOKO_HEADER_PNG_HEIGHT,
+  MOTOKO_HEADER_PNG_WIDTH,
+} from "./assets/motoko-header.js";
 
 export interface RegisteredImageBlob {
   readonly blob: string;
@@ -127,4 +132,27 @@ export function registerScratchpadImage(
     width: dims?.width,
     height: dims?.height,
   };
+}
+
+let cachedHeaderBlob: RegisteredImageBlob | null | undefined;
+
+/**
+ * Register Motoko's bundled header portrait PNG in @oh-my-pi/pi-tui's
+ * content-addressed blob store (once per process) for native Tern rendering.
+ */
+export function getMotokoHeaderBlob(): RegisteredImageBlob | null {
+  if (cachedHeaderBlob !== undefined) return cachedHeaderBlob;
+  try {
+    const bytes = new Uint8Array(Buffer.from(MOTOKO_HEADER_PNG_BASE64, "base64"));
+    const blob = registerBlob(bytes, "image/png");
+    cachedHeaderBlob = {
+      blob,
+      mime: "image/png",
+      width: MOTOKO_HEADER_PNG_WIDTH,
+      height: MOTOKO_HEADER_PNG_HEIGHT,
+    };
+  } catch {
+    cachedHeaderBlob = null;
+  }
+  return cachedHeaderBlob;
 }

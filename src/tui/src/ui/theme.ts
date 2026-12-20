@@ -17,6 +17,17 @@ export const MOTOKO_SURFACE_CSS = `
 [data-role="motoko.welcome"] {
   border-color: rgb(from var(--accent) r g b / 28%);
 }
+[data-role="motoko.welcome.body"] {
+  align-items: center;
+  gap: 14px;
+}
+.sf-image[data-role="motoko.welcome.portrait"] {
+  flex-shrink: 0;
+  border-radius: 8px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border: 1px solid rgb(from var(--accent) r g b / 35%);
+}
 [data-role="motoko.parked-banner"] {
   padding: 6px 10px;
   border-radius: 6px;

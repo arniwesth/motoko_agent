@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { signal } from "@oh-my-pi/pi-tui";
+import { setNativeRenderingForTest } from "@oh-my-pi/pi-tui/host";
 import { describeTree, CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
@@ -183,6 +184,18 @@ describe("Motoko surface TSP corpus (Tier 2)", () => {
     expect(layerNodes.some((n) => (n.p as Record<string, unknown>)?.role === "omp.tape")).toBe(true);
     expect(layerNodes.some((n) => (n.p as Record<string, unknown>)?.role === "omp.tape.lane")).toBe(true);
     expect(layerNodes.some((n) => (n.p as Record<string, unknown>)?.role === "omp.tape.span")).toBe(true);
+
+    // Header portrait is omitted in non-native mode, and emitted with a valid SHA-256 blob in native Tern mode
+    expect(mainNodes.some((n) => (n.p as Record<string, unknown>)?.role === "motoko.welcome.portrait")).toBe(false);
+    setNativeRenderingForTest(true);
+    try {
+      const nativeMainNodes = surface.main().flatMap((n) => collectNodes(describeTree(n, env, 100)));
+      const portrait = nativeMainNodes.find((n) => (n.p as Record<string, unknown>)?.role === "motoko.welcome.portrait");
+      expect(portrait?.k).toBe("image");
+      expect(String((portrait?.p as Record<string, unknown>)?.blob ?? "")).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      setNativeRenderingForTest(false);
+    }
 
     surface.dispose();
   });
