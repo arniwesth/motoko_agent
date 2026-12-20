@@ -100,10 +100,15 @@ function runSeedLive(seed: number): void {
     const t = setTimeout(() => {
       const applied = applyDstStep(ui.store, step);
       stepsRun += 1;
-      // Keep the diff card expanded during the demo so syntax-highlighted diffs shine
-      if (step.label === "editfile_diff_result") {
+      // Keep the Read (.ail module) and Edit diff expanded during the demo so
+      // syntax-highlighted AILANG code and diffs are immediately visible.
+      if (step.label === "readfile_results" || step.label === "editfile_diff_result" || step.label === "key_ctrl_o") {
         for (const e of ui.store.entries()) {
-          if (e.kind === "tool" && e.tool.tspName === "edit") e.tool.collapsed.set(false);
+          if (e.kind === "tool" && (e.tool.tspName === "edit" || e.tool.tspName === "read")) {
+            e.tool.collapsed.set(false);
+            const kids = e.tool.children();
+            if (kids.length > 0) kids[0]!.collapsed.set(false);
+          }
         }
       }
       const osc = mapRunStateToOsc7501(ui.store.runState()).state;
