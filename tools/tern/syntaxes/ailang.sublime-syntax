@@ -1,0 +1,79 @@
+%YAML 1.2
+---
+# Sublime Syntax for AILANG (.ail) — used by Tern for code blocks, diffs, and file blocks.
+# Install into Tern's `<config>/syntaxes/ailang.sublime-syntax` (Settings -> Advanced -> Syntaxes folder).
+name: AILANG
+file_extensions: [ail]
+scope: source.ailang
+
+contexts:
+  main:
+    - match: '--.*$'
+      scope: comment.line.double-dash.ailang
+    - match: '//.*$'
+      scope: comment.line.double-slash.ailang
+    - match: '"'
+      push: double_string
+    - match: "'"
+      push: single_string
+
+    - match: '\b(export)\s+(pure)\s+(func)\s+([a-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.control.export.ailang
+        2: keyword.other.pure.ailang
+        3: storage.type.function.ailang
+        4: entity.name.function.ailang
+    - match: '\b(export|extern)\s+(func)\s+([a-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.control.ailang
+        2: storage.type.function.ailang
+        3: entity.name.function.ailang
+    - match: '\b(pure)\s+(func)\s+([a-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.other.pure.ailang
+        2: storage.type.function.ailang
+        3: entity.name.function.ailang
+    - match: '\b(func)\s+([a-z_][A-Za-z0-9_]*)'
+      captures:
+        1: storage.type.function.ailang
+        2: entity.name.function.ailang
+    - match: '\b(export\s+)?(type)\s+([A-Z][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.control.export.ailang
+        2: storage.type.ailang
+        3: entity.name.type.ailang
+
+    - match: '\b(?:if|then|else|match|with|select|timeout|let|letrec|in|func|pure|export|import|module|extern|as|type|class|instance|forall|exists|deriving|test|tests|property|properties|assert|requires|ensures|invariant|spawn|parallel|channel|send|recv|and|or|not)\b'
+      scope: keyword.control.ailang
+
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.boolean.ailang
+
+    - match: '\b(?:int|float|bool|string|char|unit)\b'
+      scope: storage.type.primitive.ailang
+
+    - match: '\b(?:Option|Result|List|Tuple|Array|Json|AI|Debug|Env|FS|IO|Net|Process|SharedMem|Stream)\b'
+      scope: support.type.ailang
+
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: entity.name.type.constructor.ailang
+
+    - match: '\b(?:0x[0-9A-Fa-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?)\b'
+      scope: constant.numeric.ailang
+
+    - match: '->|=>|::|\+\+|==|!=|<=|>=|&&|\|\|'
+      scope: punctuation.operator.ailang
+
+  double_string:
+    - meta_scope: string.quoted.double.ailang
+    - match: '\\.'
+      scope: constant.character.escape.ailang
+    - match: '"'
+      pop: true
+
+  single_string:
+    - meta_scope: string.quoted.single.ailang
+    - match: '\\.'
+      scope: constant.character.escape.ailang
+    - match: "'"
+      pop: true

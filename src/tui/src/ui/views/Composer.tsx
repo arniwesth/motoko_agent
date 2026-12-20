@@ -1,7 +1,7 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 // src/tui/src/ui/views/Composer.tsx
 
-import { Show, type Accessor, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
+import { nativeRendering, Show, type Accessor, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { createCommandAutocompleteProvider, type AutocompleteItem } from "../../commands.js";
 import { formatContextUsage } from "../helpers/legacy.js";
@@ -133,29 +133,6 @@ export function Composer({
       tone={() => (store.isWaiting() ? "pending" : undefined)}
       gap="xs"
     >
-      <Show when={() => store.isParked() || store.runState() === "suspended"}>
-        <row key="parked-banner" role="motoko.parked-banner" gap="sm" align="center">
-          <icon name="clock" tone="warning" />
-          <text
-            spans={() => {
-              const state = store.runState();
-              if (state === "suspended") {
-                return [
-                  { t: "Step budget reached · ", s: "warning strong" },
-                  { t: "type a message to continue this run", s: "muted" },
-                ];
-              }
-              return [
-                { t: "Parked · ", s: "warning strong" },
-                { t: "type to wake with operator input, or press ", s: "muted" },
-                { t: "Esc", s: "key" },
-                { t: " to cancel", s: "muted" },
-              ];
-            }}
-          />
-        </row>
-      </Show>
-
       <Show when={store.completion}>
         {(comp) => (
           <card key="slash-complete" role="omp.composer.complete" inset={true}>
@@ -230,7 +207,7 @@ export function Composer({
             actions={{ click: "profile.pick" }}
             onAction={() => store.onRequestProfilePicker?.()}
           />
-          <Show when={() => !checkoutShown() && store.branch().length > 0}>
+          <Show when={() => !checkoutShown() && !nativeRendering() && store.branch().length > 0}>
             <text
               key="branch"
               spans={() => [{ t: store.branch(), s: "dim path" }]}

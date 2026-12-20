@@ -285,22 +285,29 @@ export class MotokoUIStore {
 
     this.workingLabel = computed(() => {
       const hint = this.slowHint();
+      const state = this.runState();
+      if (state === "parked" || state === "suspended_child") {
+        const openCount = this.trackedWaits().filter((w) => w.status === "running").length;
+        return openCount > 0
+          ? `Parked on ${openCount} open ${openCount === 1 ? "wait" : "waits"} · type to wake`
+          : "Parked · type to wake";
+      }
+      // Prefer live compose phase directly from the active compose model
+      for (let i = this.composeOrder.length - 1; i >= 0; i--) {
+        const c = this.composeById.get(this.composeOrder[i]!);
+        if (c && c.finishedAt() === undefined) {
+          return `compose · ${c.composeId} · ${c.phase()}`;
+        }
+      }
       const compose = this.composeFooterStatus();
       if (compose) return compose;
       const batchInfo = this.toolBatchProgress();
-      const state = this.runState();
       if (state === "tools_wait" || state === "tools_run") {
         if (batchInfo && batchInfo.total > 0) {
           const failPart = batchInfo.failed > 0 ? ` (${batchInfo.failed} failed)` : "";
           return `Running tools ${batchInfo.done}/${batchInfo.total}${failPart}`;
         }
         return hint ?? "Running tools…";
-      }
-      if (state === "parked" || state === "suspended_child") {
-        const openCount = this.trackedWaits().filter((w) => w.status === "running").length;
-        return openCount > 0
-          ? `Parked on ${openCount} open ${openCount === 1 ? "wait" : "waits"} · type to wake`
-          : "Parked · type to wake";
       }
       if (state === "resuming") return "Resuming session from wake…";
       if (state === "thinking") return hint ?? "Reasoning…";

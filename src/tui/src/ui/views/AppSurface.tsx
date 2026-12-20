@@ -44,7 +44,9 @@ export function createMotokoSurface(
   let editorNode: UiNode | null = null;
   let pickerNode: UiNode | null = null;
 
-  const surface = createSurface(() => ({
+  let surface: Surface | undefined;
+
+  surface = createSurface(() => ({
     main: (
       <col gap="sm">
         <WelcomeCard store={store} />
@@ -56,6 +58,28 @@ export function createMotokoSurface(
     dock: (
       <col gap="xs">
         <WorkingRow store={store} now={now} />
+        <Show when={() => store.isParked() || store.runState() === "suspended"}>
+          <row key="parked-banner" chatPart="hud" role="motoko.parked-banner" gap="sm" align="center">
+            <icon name="clock" tone="warning" />
+            <text
+              spans={() => {
+                const state = store.runState();
+                if (state === "suspended") {
+                  return [
+                    { t: "Step budget reached · ", s: "warning strong" },
+                    { t: "type a message to continue this run", s: "muted" },
+                  ];
+                }
+                return [
+                  { t: "Parked · ", s: "warning strong" },
+                  { t: "type to wake with operator input, or press ", s: "muted" },
+                  { t: "Esc", s: "key" },
+                  { t: " to cancel", s: "muted" },
+                ];
+              }}
+            />
+          </row>
+        </Show>
         <TrayDock store={store} hasTray={options.hasTray} now={now} />
         <Composer
           store={store}
@@ -63,7 +87,7 @@ export function createMotokoSurface(
           checkoutShown={options.checkoutShown}
           onEditorRef={(node) => {
             editorNode = node;
-            if (store.picker() === null) surface.focus(node);
+            if (surface && store.picker() === null) surface.focus(node);
           }}
         />
       </col>
@@ -74,7 +98,7 @@ export function createMotokoSurface(
           store={store}
           onPickerRef={(node) => {
             pickerNode = node;
-            if (node) surface.focus(node);
+            if (surface && node) surface.focus(node);
           }}
         />
         <WorkTapeOverlay store={store} now={now} />
@@ -91,20 +115,23 @@ export function createMotokoSurface(
     ),
   }));
 
+  const mountedSurface = surface;
+  if (editorNode && store.picker() === null) mountedSurface.focus(editorNode);
+
   // Keep focus aligned when overlays open/close
   effect(() => {
     const p = store.picker();
     if (p !== null && pickerNode) {
-      surface.focus(pickerNode);
+      mountedSurface.focus(pickerNode);
     } else if (p === null && editorNode) {
-      surface.focus(editorNode);
+      mountedSurface.focus(editorNode);
     }
   });
 
   return {
-    surface,
+    surface: mountedSurface,
     focusEditor: () => {
-      if (editorNode) surface.focus(editorNode);
+      if (editorNode) mountedSurface.focus(editorNode);
     },
   };
 }

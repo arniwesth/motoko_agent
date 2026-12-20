@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && bun build src/index.ts --outdir dist --target bun --external @oh-my-pi/pi-natives",
     "typecheck": "tsc --noEmit",
     "dev": "tsc --noEmit --watch",
-    "test": "bun test src"
+    "test": "bun test src",
+    "test:tern": "bun scripts/test-tern-e2e.ts"
   },
   "dependencies": {
     "@mariozechner/pi-tui": "^0.64.0",
