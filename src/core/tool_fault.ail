@@ -20,6 +20,7 @@
 -- `src/core/types`, beside `ToolResultItem`, which carries them.
 module src/core/tool_fault
 
+import std/bytes (fromString)
 import std/process (ProcessError, NotAllowed, NotFound, PermissionDenied, SpawnFailed, Timeout, OutputLimitExceeded, AbnormalExit)
 import src/core/types (EffectDisclosure, EffectsNone, EffectsUnknown, FaultKind, FaultNotAllowed, FaultNotFound, FaultPermissionDenied, FaultSpawnFailed, FaultDeadline, FaultOutputLimit, FaultSignal, FaultRefused, FaultIoError, FaultFailed, FaultCorrelationMismatch, FaultDenied, FaultArgumentsUndecodable, ToolFault)
 
@@ -189,9 +190,9 @@ export pure func process_error_fault_kind(err: ProcessError) -> FaultKind
     NotFound(_) => FaultNotFound,
     PermissionDenied(_) => FaultPermissionDenied,
     SpawnFailed(_) => FaultSpawnFailed,
-    Timeout(ms) => FaultDeadline(ms),
-    OutputLimitExceeded(n) => FaultOutputLimit(n),
-    AbnormalExit(sig, name) => FaultSignal(sig, name)
+    Timeout(ms, _, _) => FaultDeadline(ms),
+    OutputLimitExceeded(n, _, _) => FaultOutputLimit(n),
+    AbnormalExit(sig, name, _, _) => FaultSignal(sig, name)
   }
 }
 
@@ -209,9 +210,9 @@ export pure func process_error_effects(err: ProcessError) -> EffectDisclosure
     NotFound(_) => EffectsNone,
     PermissionDenied(_) => EffectsUnknown,
     SpawnFailed(_) => EffectsUnknown,
-    Timeout(_) => EffectsUnknown,
-    OutputLimitExceeded(_) => EffectsUnknown,
-    AbnormalExit(_, _) => EffectsUnknown
+    Timeout(_, _, _) => EffectsUnknown,
+    OutputLimitExceeded(_, _, _) => EffectsUnknown,
+    AbnormalExit(_, _, _, _) => EffectsUnknown
   }
 }
 
@@ -235,13 +236,13 @@ func t_kind_spawn_failed() -> bool
   { process_error_fault_kind(SpawnFailed("fork: resource temporarily unavailable")) == FaultSpawnFailed }
 func t_kind_timeout() -> bool
   tests [((), true)]
-  { process_error_fault_kind(Timeout(30000)) == FaultDeadline(30000) }
+  { process_error_fault_kind(Timeout(30000, fromString(""), fromString(""))) == FaultDeadline(30000) }
 func t_kind_output_limit_exceeded() -> bool
   tests [((), true)]
-  { process_error_fault_kind(OutputLimitExceeded(1000)) == FaultOutputLimit(1000) }
+  { process_error_fault_kind(OutputLimitExceeded(1000, fromString(""), fromString(""))) == FaultOutputLimit(1000) }
 func t_kind_abnormal_exit() -> bool
   tests [((), true)]
-  { process_error_fault_kind(AbnormalExit(9, "SIGKILL")) == FaultSignal(9, "SIGKILL") }
+  { process_error_fault_kind(AbnormalExit(9, "SIGKILL", fromString(""), fromString(""))) == FaultSignal(9, "SIGKILL") }
 
 func t_effects_not_allowed() -> bool
   tests [((), true)]
@@ -257,13 +258,13 @@ func t_effects_spawn_failed() -> bool
   { process_error_effects(SpawnFailed("fork: resource temporarily unavailable")) == EffectsUnknown }
 func t_effects_timeout() -> bool
   tests [((), true)]
-  { process_error_effects(Timeout(30000)) == EffectsUnknown }
+  { process_error_effects(Timeout(30000, fromString(""), fromString(""))) == EffectsUnknown }
 func t_effects_output_limit_exceeded() -> bool
   tests [((), true)]
-  { process_error_effects(OutputLimitExceeded(1000)) == EffectsUnknown }
+  { process_error_effects(OutputLimitExceeded(1000, fromString(""), fromString(""))) == EffectsUnknown }
 func t_effects_abnormal_exit() -> bool
   tests [((), true)]
-  { process_error_effects(AbnormalExit(9, "SIGKILL")) == EffectsUnknown }
+  { process_error_effects(AbnormalExit(9, "SIGKILL", fromString(""), fromString(""))) == EffectsUnknown }
 
 -- ============================================================================
 -- Constructors for the construction sites in `tool_runtime`.

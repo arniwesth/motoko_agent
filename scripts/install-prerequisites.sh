@@ -41,8 +41,8 @@ GO_MIN_MINOR=22
 BUN_MIN_MAJOR=1
 NODE_MIN_MAJOR=18
 OMNIGRAPH_MIN_VERSION="0.3.0"
-AILANG_REF="v1.0.0-rc.4"
-AILANG_MIN_VERSION="1.0.0-rc.4"
+AILANG_REF="v1.1.0"
+AILANG_MIN_VERSION="1.1.0"
 # Pin context-mode to 1.x: v2.x raised the Node floor to >=24.15.0 (breaking
 # Debian's Node 22.x), turned `context-mode doctor` into a host-agent audit
 # that exits 1 whenever unrelated CLIs like codex/claude aren't configured, and

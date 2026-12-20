@@ -13,10 +13,10 @@ func process_error_to_string(err: ProcessError) -> string {
     NotAllowed(cmd) => "not allowed: ${cmd}",
     NotFound(cmd) => "not found: ${cmd}",
     PermissionDenied(cmd) => "permission denied: ${cmd}",
-    Timeout(ms) => "timeout after ${show(ms)}ms",
-    OutputLimitExceeded(n) => "output limit exceeded: ${show(n)} bytes",
+    Timeout(ms, _, _) => "timeout after ${show(ms)}ms",
+    OutputLimitExceeded(n, _, _) => "output limit exceeded: ${show(n)} bytes",
     SpawnFailed(msg) => "spawn failed: ${msg}",
-    AbnormalExit(sig, name) => "abnormal exit signal ${show(sig)} (${name})"
+    AbnormalExit(sig, name, _, _) => "abnormal exit signal ${show(sig)} (${name})"
   }
 }
 
