@@ -1,6 +1,6 @@
 # ADR-001: Native Tern UI for Motoko via `@oh-my-pi/pi-tui`
 
-- **Status:** Accepted (2026-12-20)
+- **Status:** Implemented (2026-12-20)
 - **Project:** `.agent/projects/045_tern_native_ui/`
 - **Scope:** `src/tui/`, `.github/workflows/verify-extensions.yml`, `tools/tern/`
 - **Non-scope:** `src/core/*.ail`, DST harness/invariants, `rpc.ail` wire protocol, headless loggers (`PlainLogger` / `JsonlLogger`)
@@ -9,11 +9,11 @@
 
 ## Context
 
-Motoko's interactive terminal frontend ([`src/tui/src/ui.ts`](../../../src/tui/src/ui.ts), ~4,567 LOC) is built imperatively on `@mariozechner/pi-tui` (`^0.64.0`) with hand-rolled ANSI diff/code highlighters, a 150ms spinner polling interval, and Kitty/iTerm2 pixel-escape workarounds for scratchpad plots.
+Motoko's interactive terminal frontend ([`src/tui/src/ui.ts`](../../../src/tui/src/ui.ts), originally ~4,567 LOC) was built imperatively on `@mariozechner/pi-tui` (`^0.64.0`) with hand-rolled ANSI diff/code highlighters, a 150ms spinner polling interval, and Kitty/iTerm2 pixel-escape workarounds for scratchpad plots.
 
-Tern (`0.9.43+`) exposes an official, documented in-band wire protocol — the **Tern Surface Protocol (TSP)** — that lets any PTY program emit semantic UI trees (`tool`, `diff`, `code`, `md`, `agent`, `checklist`, `editor`, `picker`, `image`, `omp.tray`, `omp.tape`) while Tern handles native layout, typography (`font: "sans"`), diff/code highlighting, smooth streaming, animation/timer clocks, scrollback anchoring, and native composer editing (`edit`, `undo`, `send`, `typeahead`).
+Tern (`0.9.43+`, now MIT open source at [`stencil-hq/tern`](https://github.com/stencil-hq/tern)) exposes an official, documented in-band wire protocol — the **Tern Surface Protocol (TSP)** — that lets any PTY program emit semantic UI trees (`tool`, `diff`, `code`, `md`, `agent`, `checklist`, `editor`, `picker`, `image`, `meter`, `status`, `omp.tray`, `omp.tape`) while Tern handles native layout, typography (`font: "sans"`), diff/code highlighting, smooth streaming, animation/timer clocks, scrollback anchoring, and native composer editing (`edit`, `undo`, `send`, `typeahead`).
 
-Rather than building and maintaining a second Tern-only frontend alongside the legacy imperative `ui.ts`, `@oh-my-pi/pi-tui` (MIT, Stencil Labs) is a TSP-first reactive JSX/signal TUI engine that renders **one** declarative tree natively over TSP inside Tern and as synchronized ANSI rows in every other terminal (including `herdr` in Motoko's confined sandbox, Ghostty, iTerm2, and SSH).
+Rather than building and maintaining a second Tern-only frontend alongside the legacy imperative `ui.ts`, `@oh-my-pi/pi-tui` (MIT, Stencil Labs) is a TSP-first reactive JSX/signal TUI engine that renders **one** declarative tree natively over TSP inside Tern and as synchronized ANSI rows in every other terminal (including `herdr` in Motoko's confined sandbox, Ghostty, iTerm2, and SSH). With Tern itself now MIT-licensed, the entire Motoko + `@oh-my-pi/pi-tui` + Tern UI stack is open source end-to-end.
 
 ---
 
@@ -59,37 +59,59 @@ src/tui/src/
   ui.ts                          # Public AgentUI facade + re-exported pure helpers
   ui/
     contract.ts                  # MotokoUI interface & callback types
+    agent-ui.ts                  # Live AgentUI host lifecycle + Tern syntax auto-install
     store.ts                     # Pure reactive signal store (zero terminal I/O)
     store-types.ts               # Transcript, tool, compose, scratchpad, wait models
     tern-status.ts               # OSC 7501 emitter
+    tern-syntax.ts               # Cross-platform Tern `<config>/syntaxes/` AILANG installer
     theme.ts                     # @oh-my-pi/pi-tui Theme + scoped Motoko CSS
-    blobs.ts                     # Base64 PNG -> registerBlob() helper
+    blobs.ts                     # Scratchpad & Motoko header portrait -> registerBlob()
     keybindings.ts               # Global Ctrl+C / Esc / Ctrl+O / Ctrl+T routing
+    assets/
+      motoko-header.ts           # Bundled 320x320 Retina PNG of Motoko's header portrait
+    dst/
+      rng.ts                     # Deterministic Mulberry32 PRNG
+      generator.ts               # Seeded multi-turn fault-injected UI-DST scenarios
+      invariants.ts              # 9 UI invariants (OSC parity, tray, spans, TSP tree)
+      replay.ts                  # Scenario + recorded Motoko JSONL replay engine
+      ui-dst.test.ts             # 32-seed corpus sweep + judge negative controls
     helpers/
-      diff.ts                    # Unified diff parser & stats
-      think-tags.ts              # <thinking> extraction & live stripping
-      tool-meta.ts               # Tool verb/target/targetKind/icon classification
-      resume-format.ts           # formatResumedHistory (shared with headless-outcome.ts)
-      scratchpad-parse.ts        # parseScratchpadCellsJson + AILANG/Lean normalizers
-      context.ts                 # formatCount, formatContextUsage, threshold helpers
+      legacy.ts                  # Extracted pure legacy helpers (shared with tests/loggers)
+      tool-meta.ts               # Tool verb/target/targetKind/lang classification & diff parser
     views/
       AppSurface.tsx             # createSurface({ main, dock, layer })
-      WelcomeCard.tsx            # chatPart="welcome"
+      WelcomeCard.tsx            # chatPart="welcome" + native Motoko header portrait
       TranscriptItem.tsx         # Prompt, Reply, Tool, Scratchpad, Compose, Notice, Receipt
       ReplyBlock.tsx             # chatPart="reply" + streaming md + thought sections
       ToolCard.tsx               # <tool> with <diff>, <code>, <ansi>, ReadFile grouping
-      ScratchpadCard.tsx         # Multi-cell AILANG/Lean/Python/JS card + <image> blobs
+      ScratchpadCard.tsx         # Multi-cell AILANG/Lean/Python/JS card + <code> + <image> blobs
       ComposeCard.tsx            # <agent> card with attempts + claimcheck verdicts
       WorkingRow.tsx             # chatPart="working" (starburst + elapsed + shimmer + Stop)
       TrayDock.tsx               # omp.tray cards + omp.tray.peek (compose + parked waits)
       WorkTapeOverlay.tsx        # omp.tape modal timeline overlay
-      Composer.tsx               # composerPart="composer" + <editor> + completion + bar
+      Composer.tsx               # Canonical omp.editor + context hairline meter + responsive bar
       PickerOverlay.tsx          # Native <picker> for /model and /profile
 ```
 
 ---
 
+## Addendum: Tern Open-Source (`stencil-hq/tern`, MIT) Alignment & Upstream Paths
+
+Direct inspection of [`stencil-hq/tern`](https://github.com/stencil-hq/tern) confirmed and sharpened three integration points:
+
+1. **Canonical `omp.composer` bar & context hairline (`app/tern-acpchat/src/view/dock.rs`, `app/tern-surface/src/bar.rs`, `app/tern-surface/styles/omp-composer.css`):**
+   - Emitting `<meter role="omp.composer.context" style="bar" ... />` draws Tern's native 1px context usage rim across the top of `omp.editor` (with comet motion while `tone="pending"`).
+   - Emitting direct `omp.composer.bar` children in Tern's expected order (`omp.composer.model` pill chip → `omp.composer.mode` profile chip → flexible `<status grow={1} role="omp.composer.extras" transparent={true}>` → `omp.composer.send` `<kbd>` / `omp.composer.stop` `<text>`) lets `bar.rs` place the `.sf-place` checkout chip cleanly in the flexible middle and pin `Send`/`Stop` to the right edge at every width.
+2. **AILANG syntax scopes & live reload (`lib/highlight/src/syntax.rs`, `app/tern/src/syntaxes.rs`):**
+   - `tools/tern/syntaxes/ailang.sublime-syntax` targets `SCOPE_TOKENS` directly (`comment.line.documentation` → `DocComment`, `variable.annotation` → `Macro` for Z3 contracts/tests, `support.type.primitive` → `Type`, `variable.other.member` → `Property`, `keyword.operator` → `Operator`).
+   - Newer Tern builds hot-reload `<config>/syntaxes/` automatically via `tern-syntaxes` watcher and also support `syntaxes = [...]` in plugin manifests; headless `tern shot` / `tern serve` intentionally run without user syntaxes for hermetic screenshots.
+3. **Upstream PR opportunities (now feasible under MIT):**
+   - Add `tools/tern/syntaxes/ailang.sublime-syntax` directly to `stencil-hq/tern`'s `lib/highlight/src/syntaxes/` (plus `(&["ail", "ailang"], "AILANG")` in `LANG_ALIASES`) so AILANG highlighting works out of the box in every Tern build and headless `tern shot` with zero install.
+   - Register a native `motoko` program icon upstream alongside `omp`.
+
+---
+
 ## Consequences
 
-- **Positive:** One declarative UI codebase for Tern and all ANSI terminals (including `herdr`); ~4,500 lines of imperative terminal plumbing replaced by pure signals + declarative JSX; native diffs, highlighting, blob images, tray/Work Tape, and 4-tier deterministic UI testing.
+- **Positive:** One declarative UI codebase for Tern and all ANSI terminals (including `herdr`); `@mariozechner/pi-tui` removed completely; ~4,500 lines of imperative terminal plumbing replaced by pure signals + declarative JSX; native diffs, AILANG syntax highlighting, Retina header portrait & scratchpad blob images, canonical `omp.composer` hairline/bar, tray/Work Tape, and 4-tier + 32-seed UI-DST deterministic verification.
 - **Trade-offs:** Requires `bun >= 1.4.4`; depends on pinned `@oh-my-pi/pi-tui` + `@oh-my-pi/pi-natives` platform packages; inside `herdr` (which does not forward APC), Motoko renders via `@oh-my-pi/pi-tui`'s ANSI backend rather than TSP.

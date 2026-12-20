@@ -1,8 +1,11 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 // src/tui/src/ui/views/Composer.tsx
+//
+// Canonical Tern `omp.editor` / `omp.composer.*` composer layout aligned with
+// stencil-hq/tern (`app/tern-acpchat/src/view/dock.rs`, `app/tern-surface/src/bar.rs`,
+// and `app/tern-surface/styles/omp-composer.css`).
 
 import { nativeRendering, Show, type Accessor, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
-import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { createCommandAutocompleteProvider, type AutocompleteItem } from "../../commands.js";
 import { formatContextUsage } from "../helpers/legacy.js";
 import type { MotokoUI } from "../contract.js";
@@ -13,6 +16,12 @@ export interface ComposerProps {
   readonly uiFacade?: MotokoUI;
   readonly checkoutShown?: Accessor<boolean>;
   readonly onEditorRef?: (node: UiNode) => void;
+}
+
+function compactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
 }
 
 export function Composer({
@@ -133,6 +142,28 @@ export function Composer({
       tone={() => (store.isWaiting() ? "pending" : undefined)}
       gap="xs"
     >
+      <Show when={() => {
+        const u = store.contextUsage();
+        return u && u.limit > 0 ? u : null;
+      }}>
+        {(u) => {
+          const share = Math.max(0, Math.min(1, u.tokensEst / u.limit));
+          const pct = Math.round(share * 100);
+          return (
+            <meter
+              key="context"
+              role="omp.composer.context"
+              style="bar"
+              value={share}
+              label={`${pct}%`}
+              total={compactTokens(u.limit)}
+              thresholds={{ warn: 0.6, bad: 0.85 }}
+              title={`Context ${pct}% used (${compactTokens(u.tokensEst)} of ${compactTokens(u.limit)} tokens)`}
+            />
+          );
+        }}
+      </Show>
+
       <Show when={store.completion}>
         {(comp) => (
           <card key="slash-complete" role="omp.composer.complete" inset={true}>
@@ -159,7 +190,7 @@ export function Composer({
         )}
       </Show>
 
-      <row key="line" role="omp.editor.line" align="center" gap="xs">
+      <row key="line" role="omp.composer.line" align="start" gap="sm">
         <editor
           key="ed"
           ref={(node) => onEditorRef?.(node)}
@@ -188,71 +219,94 @@ export function Composer({
         />
       </row>
 
-      <row key="bar" role="omp.composer.bar" gap="sm" align="center" justify="between">
-        <row gap="sm" align="center" wrap={true}>
+      <row key="bar" role="omp.composer.bar" gap="sm" align="center">
+        <row
+          key="model"
+          role="omp.composer.model"
+          align="center"
+          gap="xs"
+          title={() => `Switch model (${store.model() || "none"})`}
+          actions={{ click: "model.pick" }}
+          onAction={() => store.onRequestModelPicker?.()}
+        >
+          <icon key="icon" name="model" />
           <text
-            key="model"
-            role="omp.composer.model"
-            spans={() => [
-              { t: store.model() || "select model", s: "accent" },
-              { t: " ▾", s: "dim" },
-            ]}
-            actions={{ click: "model.pick" }}
-            onAction={() => store.onRequestModelPicker?.()}
+            key="name"
+            spans={() => [{ t: store.model() || "select model" }]}
+            wrap="none"
           />
+          <icon key="chev" name="chev" />
+        </row>
+
+        <row
+          key="mode"
+          role="omp.composer.mode"
+          align="center"
+          gap="xs"
+          title={() => `Switch profile (${store.profile()})`}
+          actions={{ click: "profile.pick" }}
+          onAction={() => store.onRequestProfilePicker?.()}
+        >
           <text
-            key="profile"
-            role="omp.composer.extras"
-            spans={() => [{ t: store.profile(), s: "muted" }]}
-            actions={{ click: "profile.pick" }}
-            onAction={() => store.onRequestProfilePicker?.()}
+            key="name"
+            spans={() => [{ t: store.profile() }]}
+            wrap="none"
           />
+        </row>
+
+        <status key="extras" role="omp.composer.extras" grow={1} transparent={true}>
           <Show when={() => !checkoutShown() && !nativeRendering() && store.branch().length > 0}>
-            <text
+            <seg
               key="branch"
-              spans={() => [{ t: store.branch(), s: "dim path" }]}
+              role="omp.composer.fact"
+              priority={2}
+              spans={() => [{ t: store.branch(), s: "muted path" }]}
             />
           </Show>
-          <Show when={() => store.contextUsage() !== undefined}>
-            <text
-              key="usage"
-              role="omp.composer.usage"
-              spans={(): TspSpan[] => {
+          <Show when={() => !nativeRendering() && store.contextUsage() !== undefined}>
+            <seg
+              key="ctx-text"
+              role="omp.composer.fact"
+              priority={4}
+              spans={() => {
                 const u = store.contextUsage();
                 if (!u) return [];
                 const ratio = u.limit > 0 ? u.tokensEst / u.limit : 0;
-                const style = ratio >= 0.9 ? "error num" : ratio >= 0.75 ? "warning num" : "muted num";
+                const style = ratio >= 0.85 ? "error num" : ratio >= 0.6 ? "warning num" : "muted num";
                 return [{ t: formatContextUsage(u.tokensEst, u.limit), s: style }];
               }}
             />
           </Show>
           <Show when={() => store.memoryLabel().length > 0}>
-            <text
+            <seg
               key="mem"
+              role="omp.composer.fact"
+              priority={1}
               spans={() => [{ t: store.memoryLabel(), s: "dim num" }]}
             />
           </Show>
-        </row>
+        </status>
 
         <Show
           when={() => store.isWaiting() && !store.isParked()}
           fallback={
-            <button
+            <kbd
               key="send"
-              text="Send"
-              variant="primary"
-              size="sm"
-              disabled={() => store.draftText().trim().length === 0}
+              role="omp.composer.send"
+              keys={["enter"]}
+              title="Send prompt (Enter)"
               actions={{ click: "composer.send" }}
               onAction={() => store.submitText(store.draftText(), uiFacade)}
             />
           }
         >
-          <button
+          <text
             key="stop"
-            text="Stop"
-            variant="danger"
-            size="sm"
+            role="omp.composer.stop"
+            tone="error"
+            title="Stop running turn (Esc)"
+            spans={[{ t: "Stop" }]}
+            wrap="none"
             actions={{ click: "composer.stop" }}
             onAction={() => store.handleEscape()}
           />

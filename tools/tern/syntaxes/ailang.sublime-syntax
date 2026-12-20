@@ -3,11 +3,21 @@
 # Sublime Syntax for AILANG (.ail) — native syntax highlighting in Tern
 # for code blocks, diffs, Markdown fences (```ailang / ```ail), and file blocks.
 #
-# Scopes use Tern's themed prefix set (`tern docs guides/syntaxes`):
-#   comment, string, constant.numeric, constant.language,
-#   constant.character.escape, keyword, storage.type,
-#   entity.name.function, entity.name.type, support.type,
-#   variable, punctuation.
+# Scopes follow stencil-hq/tern's `lib/highlight/src/syntax.rs` (`SCOPE_TOKENS`)
+# so every semantic category maps to its dedicated Tern theme token:
+#   comment.line.documentation -> DocComment
+#   comment.*                  -> Comment
+#   string.* / constant.character.escape -> String / Escape
+#   constant.numeric           -> Number
+#   constant.language          -> Constant
+#   variable.annotation        -> Macro (verification contracts & inline tests)
+#   keyword.operator           -> Operator
+#   keyword.* / storage.type   -> Keyword
+#   entity.name.function.*     -> Function
+#   variable.other.member      -> Property (record fields & typed params)
+#   support.type / entity.name.type -> Type (primitives, effects, ADTs)
+#   punctuation                -> Punctuation
+#   variable.*                 -> Variable
 #
 # Install path (auto-installed by Motoko when running in Tern, or via
 # `cd src/tui && bun run tern:install-syntax`):
@@ -20,7 +30,9 @@ scope: source.ailang
 
 contexts:
   main:
-    # Line comments (-- Haskell/AILANG style and // C style)
+    # Doc comments (--- ...) and line comments (-- ... and // ...)
+    - match: '---.*$'
+      scope: comment.line.documentation.ailang
     - match: '--.*$'
       scope: comment.line.double-dash.ailang
     - match: '//.*$'
@@ -81,9 +93,9 @@ contexts:
         1: storage.type.ailang
         2: entity.name.type.ailang
 
-    # Verification contracts & inline tests
+    # Verification contracts & inline tests -> Tern's Macro token
     - match: '\b(?:requires|ensures|invariant|assert|forall|exists|tests|test|property|properties)\b'
-      scope: keyword.control.contract.ailang
+      scope: variable.annotation.ailang
 
     # Special contract return variable
     - match: '\bresult\b'
@@ -93,41 +105,41 @@ contexts:
     - match: '\b(?:if|then|else|match|with|case|of|let|letrec|in|rec|func|pure|export|import|module|extern|as|type|class|instance|where|do|deriving|select|timeout|spawn|parallel|channel|send|recv|and|or|not)\b'
       scope: keyword.control.ailang
 
-    # Booleans & built-in constants
+    # Booleans & built-in constants -> Tern's Constant token
     - match: '\b(?:true|false)\b'
       scope: constant.language.boolean.ailang
 
-    # Primitive types
+    # Primitive types -> Tern's Type token (support.type folds to Token::Type)
     - match: '\b(?:int|float|bool|string|char|unit|bytes)\b'
-      scope: storage.type.primitive.ailang
+      scope: support.type.primitive.ailang
 
-    # Built-in stdlib types & AILANG effect capabilities
+    # Built-in stdlib types & AILANG effect capabilities -> Tern's Type token
     - match: '\b(?:Option|Result|List|Tuple|Array|Map|Json|AI|Clock|Debug|Env|FS|IO|Net|Process|Rand|SharedMem|Stream|Trace)\b'
       scope: support.type.ailang
 
-    # ADT constructors & user-defined types (PascalCase)
+    # ADT constructors & user-defined types (PascalCase) -> Tern's Type token
     - match: '\b[A-Z][A-Za-z0-9_]*\b'
       scope: entity.name.type.constructor.ailang
 
-    # Function calls: foo(...)
+    # Function calls: foo(...) -> Tern's Function token
     - match: '\b([a-z_][A-Za-z0-9_]*)(?=\s*\()'
       scope: entity.name.function.call.ailang
 
-    # Typed parameters & record field keys: name: type / field: value
+    # Typed parameters & record field labels: name: type -> Tern's Property token
     - match: '\b([a-z_][A-Za-z0-9_]*)\s*(:)(?!:)'
       captures:
-        1: variable.parameter.ailang
+        1: variable.other.member.ailang
         2: punctuation.separator.ailang
 
-    # Numeric literals (hex, float, int)
+    # Numeric literals (hex, float, int) -> Tern's Number token
     - match: '\b(?:0x[0-9A-Fa-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?)\b'
       scope: constant.numeric.ailang
 
-    # Operators (effects `!`, arrows, comparisons, arithmetic, cons/concat)
+    # Operators (effects `!`, arrows, comparisons, arithmetic, cons/concat) -> Tern's Operator token
     - match: '->|=>|::|\+\+|==|!=|<=|>=|&&|\|\||[=+\-*/%<>!|&]'
       scope: keyword.operator.ailang
 
-    # Punctuation & delimiters
+    # Punctuation & delimiters -> Tern's Punctuation token
     - match: '[{}()\[\],;.]'
       scope: punctuation.ailang
 
