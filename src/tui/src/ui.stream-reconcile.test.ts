@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { shouldRenderThinkingAfterStream } from "./ui.js";
 
 describe("ui stream reconciliation", () => {

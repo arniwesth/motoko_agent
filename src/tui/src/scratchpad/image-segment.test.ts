@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
-import { type TerminalCapabilities, resetCapabilitiesCache } from "@mariozechner/pi-tui";
-import { isImageLine } from "@mariozechner/pi-tui/dist/terminal-image.js";
+import { afterEach, describe, expect, it } from "bun:test";
 import {
+  type TerminalCapabilities,
   SCRATCHPAD_IMAGE_MAX_ROWS,
   __setCapabilitiesForTest,
   effectiveImageWidthCells,
+  isImageLine,
+  resetCapabilitiesCache,
   scratchpadImageCapabilityLabel,
   scratchpadImageExitSequence,
   makeImageSegment,

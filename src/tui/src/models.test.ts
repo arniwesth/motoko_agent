@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -103,9 +103,11 @@ describe("loadModelsConfig", () => {
   });
 });
 
+const ORIGINAL_FETCH = globalThis.fetch;
+
 describe("fetchLocalOpenAIModels", () => {
   afterEach(() => {
-    delete (globalThis as { fetch?: unknown }).fetch;
+    globalThis.fetch = ORIGINAL_FETCH;
   });
 
   it("fetches and prefixes ids", async () => {
@@ -134,7 +136,7 @@ describe("fetchLocalOpenAIModels", () => {
 
 describe("fetchDynamicModelsFromEnv", () => {
   afterEach(() => {
-    delete (globalThis as { fetch?: unknown }).fetch;
+    globalThis.fetch = ORIGINAL_FETCH;
   });
 
   it("merges known + local + openrouter and dedupes", async () => {

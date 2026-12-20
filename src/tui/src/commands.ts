@@ -2,47 +2,67 @@
 //
 // Declarative slash-command registry for the Motoko TUI.
 //
-// Modelled on oh-my-pi's pattern ({ name, description, handle }) but
-// deliberately decoupled from om's AgentSession / ModelRegistry / MCP stack.
-// The only dependency is pi-tui types, already listed in tui/package.json.
+// Modelled on oh-my-pi's pattern ({ name, description, handle }) and
+// decoupled from any specific TUI library so both commands and autocomplete
+// remain pure TypeScript.
 //
 // Builtin commands: /model (pick or direct-switch) and /abort (stop runtime process).
 // Additional commands can be appended to BUILTIN_SLASH_COMMANDS at runtime.
 
-import type {
-  AutocompleteItem,
-  AutocompleteProvider,
-  AutocompleteSuggestions,
-  SlashCommand as PiCommand,
-} from "@mariozechner/pi-tui";
 import type { RuntimeProcess } from "./runtime-process.js";
-import type { AgentUI } from "./ui.js";
+import type { MotokoUI } from "./ui/contract.js";
 import {
   fetchDynamicModelsFromEnv,
 } from "./models.js";
 import {
   fetchAvailableProfiles,
-  currentProfile,
 } from "./profiles.js";
 
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
 
+export interface AutocompleteItem {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface AutocompleteSuggestions {
+  prefix: string;
+  items: AutocompleteItem[];
+}
+
+export interface AutocompleteProvider {
+  getSuggestions(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    options: { signal: AbortSignal; force?: boolean },
+  ): Promise<AutocompleteSuggestions | null>;
+  applyCompletion(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    item: AutocompleteItem,
+    prefix: string,
+  ): { lines: string[]; cursorLine: number; cursorCol: number };
+}
+
 export interface SlashCommandHandlerCtx {
-  /** Top-level AgentUI instance (for switchModel, addHistoryText, etc.). */
-  ui: AgentUI;
+  /** Top-level interactive UI instance (for switchModel, addHistoryText, etc.). */
+  ui: MotokoUI;
   /** The AILANG runtime process, or undefined once it has exited. */
   runtimeProcess: RuntimeProcess | undefined;
 }
 
 /**
- * Lightweight command descriptor.
- *
- * Extends pi-tui's SlashCommand with an `execute` callback so the registry
+ * Lightweight command descriptor with an `execute` callback so the registry
  * can dispatch without requiring a switch statement in ui.ts.
  */
-export interface SlashCommand extends PiCommand {
+export interface SlashCommand {
+  name: string;
+  description?: string;
   /** Called when the user submits a line matching this command. */
   execute(args: string, ctx: SlashCommandHandlerCtx): void | Promise<void>;
 }
@@ -116,10 +136,53 @@ const profileCommand: SlashCommand = {
 };
 
 // ---------------------------------------------------------------------------
+// Command: /context
+// ---------------------------------------------------------------------------
+
+const contextCommand: SlashCommand = {
+  name: "context",
+  description: "Inspect context window usage breakdown",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showContextOverlay();
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Command: /git & /branch
+// ---------------------------------------------------------------------------
+
+const gitCommand: SlashCommand = {
+  name: "git",
+  description: "Inspect git branch, working-tree diffs, and recent commits",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showGitOverlay();
+  },
+};
+
+const branchCommand: SlashCommand = {
+  name: "branch",
+  description: "Inspect local git branches and upstream status",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showGitOverlay("branches");
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Public registry
 // ---------------------------------------------------------------------------
 
-export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [modelCommand, abortCommand, restartCommand, profileCommand];
+export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
+  modelCommand,
+  abortCommand,
+  restartCommand,
+  profileCommand,
+  contextCommand,
+  gitCommand,
+  branchCommand,
+];
 
 // ---------------------------------------------------------------------------
 // Parsing helpers

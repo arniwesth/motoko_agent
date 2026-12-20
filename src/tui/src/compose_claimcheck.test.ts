@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "bun:test";
 import { createClaimCheckTelemetry, runClaimCheck, type ClaimCheckStreamCall } from "./compose-claimcheck.js";
 
 function mkBase(callStream: ClaimCheckStreamCall) {

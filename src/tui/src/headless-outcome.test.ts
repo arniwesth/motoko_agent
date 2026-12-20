@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { HeadlessOutcome, formatResumeViewLine, RESUME_REFUSED_EXIT_CODE, SUSPENDED_EXIT_CODE } from "./headless-outcome.js";
 import type { AgentEvent } from "./runtime-process.js";
 

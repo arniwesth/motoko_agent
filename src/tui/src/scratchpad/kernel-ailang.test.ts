@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@jest/globals";
+import { describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
 import { AilangKernel } from "./kernel-ailang.js";
 import type { ScratchpadCell } from "./frames.js";

@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, afterEach } from "@jest/globals";
+import { describe, it, expect, jest, afterEach } from "bun:test";
 import type { DelegatedCall } from "./runtime-process.js";
 import {
   formatToolHeaderQueued,

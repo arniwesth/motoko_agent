@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "bun:test";
 import chalk from "chalk";
 import { setTheme, theme } from "./theme.js";
 

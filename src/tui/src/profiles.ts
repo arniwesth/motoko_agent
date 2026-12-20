@@ -13,14 +13,47 @@ export interface ProfileInfo {
 }
 
 /**
+ * Find the nearest `.motoko/config` directory by checking `workdir`, walking up
+ * parent directories to the repository root, and finally falling back to
+ * `MOTOKO_REPO` (matching `resolveProfileConfigPath`).
+ */
+export function resolveProfilesDir(
+  workdir: string = process.cwd(),
+  repoPath: string = process.env.MOTOKO_REPO ?? "",
+): string | null {
+  let dir = path.resolve(workdir);
+  while (true) {
+    const candidate = path.join(dir, ".motoko", "config");
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+
+  const repo = repoPath.trim();
+  if (repo !== "") {
+    const fromRepo = path.join(path.resolve(repo), ".motoko", "config");
+    if (fs.existsSync(fromRepo)) {
+      return fromRepo;
+    }
+  }
+  return null;
+}
+
+/**
  * Scan for available motoko profiles by looking for config.json files
  * under .motoko/config/<profile>/. Returns profile names sorted alphabetically.
  */
-export function fetchAvailableProfiles(workdir: string = process.cwd()): ProfileInfo[] {
-  const profilesDir = path.join(workdir, ".motoko", "config");
+export function fetchAvailableProfiles(
+  workdir: string = process.cwd(),
+  repoPath: string = process.env.MOTOKO_REPO ?? "",
+): ProfileInfo[] {
+  const profilesDir = resolveProfilesDir(workdir, repoPath);
   const results: ProfileInfo[] = [];
 
-  if (!fs.existsSync(profilesDir)) {
+  if (!profilesDir) {
     return results;
   }
 

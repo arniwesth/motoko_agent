@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it, afterEach } from "@jest/globals";
+import { describe, expect, it, afterEach } from "bun:test";
 import type { ScratchpadCellResult } from "./frames.js";
 import { buildScratchpadTranscript, spillImages } from "./transcript.js";
 

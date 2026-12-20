@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "bun:test";
 import zlib from "node:zlib";
 import { decodePng, renderImageAsAnsi } from "./ascii-image.js";
 

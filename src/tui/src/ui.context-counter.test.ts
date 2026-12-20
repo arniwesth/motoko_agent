@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "bun:test";
 import chalk from "chalk";
 import { colorizeContextUsageSegment, formatContextUsage, formatCount } from "./ui.js";
 

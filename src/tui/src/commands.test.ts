@@ -1,7 +1,7 @@
 // tui/src/commands.test.ts
 //
 // Tests for the slash-command registry and autocomplete provider.
-import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   parseSlashCommand,
   createCommandAutocompleteProvider,
@@ -38,6 +38,23 @@ describe("parseSlashCommand", () => {
     expect(result!.cmd.name).toBe("abort");
   });
 
+  it("parses /context with no args", () => {
+    const result = parseSlashCommand("/context");
+    expect(result).not.toBeNull();
+    expect(result!.cmd.name).toBe("context");
+    expect(result!.args).toBe("");
+  });
+
+  it("parses /git and /branch with no args", () => {
+    const git = parseSlashCommand("/git");
+    expect(git).not.toBeNull();
+    expect(git!.cmd.name).toBe("git");
+
+    const branch = parseSlashCommand("/branch");
+    expect(branch).not.toBeNull();
+    expect(branch!.cmd.name).toBe("branch");
+  });
+
   it("returns null for unknown command", () => {
     expect(parseSlashCommand("/something")).toBeNull();
     expect(parseSlashCommand("/unknown arg1 arg2")).toBeNull();
@@ -61,6 +78,9 @@ describe("createCommandAutocompleteProvider", () => {
     expect(result!.items.length).toBeGreaterThanOrEqual(2);
     expect(result!.items.map((i) => i.label)).toContain("/model");
     expect(result!.items.map((i) => i.label)).toContain("/abort");
+    expect(result!.items.map((i) => i.label)).toContain("/context");
+    expect(result!.items.map((i) => i.label)).toContain("/git");
+    expect(result!.items.map((i) => i.label)).toContain("/branch");
   });
 
   it("filters command names by prefix", async () => {

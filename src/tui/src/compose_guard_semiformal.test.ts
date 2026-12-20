@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "bun:test";
 import { composeSnippetGuard, parseDeclaredEffects } from "./env-server.js";
 
 describe("compose semi-formal guard (SF2)", () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "@jest/globals";
+import { describe, it, expect } from "bun:test";
 import { extractTaggedThinkAnswer, stripThinkTags, stripThinkBlocksForLive } from "./ui.js";
 
 // SYSTEM.md mandates a <plan> block rather than <thinking>: Anthropic's ToS
