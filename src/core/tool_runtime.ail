@@ -8,8 +8,9 @@ import std/json    (Json, jo, get, asString, asNumber, asBool, asArray)
 import std/fs      (readFile, writeFile, fileExists, mkdirAll, isDir, readFileResult, writeFileResult, mkdirAllResult)
 import std/process (exec, ProcessError, ProcessOutput)
 import std/bytes   (toString)
+import std/bytes   as Bytes
 import std/crypto  (sha256Hex)
-import src/core/types   (ToolBackend, ProcessExecReq, ToolResultItem, ToolResultMeta, SearchMatch, TestFailure, EditOp, EffectsNone, EffectsUnknown)
+import src/core/types   (ToolBackend, ProcessExecReq, ToolResultItem, ToolResultMeta, SearchMatch, TestFailure, EditOp, EffectsNone, EffectsUnknown, FaultOutputLimit)
 import src/core/tool_contract (ToolCallEnvelope)
 import src/core/tool_fault (refused_fault, io_error_fault, process_fault, process_error_fault_kind)
 
@@ -683,11 +684,17 @@ func run_search(id: string, pattern: string, dir: string, workdir: string) -> To
       -- the process mapping's, the disclosure is not.
       Err(err) =>
         ToolErrorResult({ id: id, tool: "Search", fault: { kind: process_error_fault_kind(err), effects: EffectsNone }, message: process_error_to_string(err) }),
-      Ok(out) => {
-        let stdout = toString(out.stdout);
-        let matches = parse_search_lines(split(stdout, "\n"));
-        SearchResult({ id: id, pattern: pattern, matches: matches })
-      }
+      Ok(out) =>
+        if out.truncated then {
+          -- AILANG v1.1.0 (#1878) reports output-cap truncation via Ok(out)
+          -- with out.truncated = true rather than Err(OutputLimitExceeded).
+          let n = Bytes.length(out.stdout) + Bytes.length(out.stderr);
+          ToolErrorResult({ id: id, tool: "Search", fault: { kind: FaultOutputLimit(n), effects: EffectsNone }, message: "output limit exceeded: ${show(n)} bytes" })
+        } else {
+          let stdout = toString(out.stdout);
+          let matches = parse_search_lines(split(stdout, "\n"));
+          SearchResult({ id: id, pattern: pattern, matches: matches })
+        }
     }
   }
 }
