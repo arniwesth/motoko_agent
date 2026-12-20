@@ -18,6 +18,7 @@ import type { MotokoUI } from "../contract.js";
 import type { MotokoUIStore } from "../store.js";
 import { Composer } from "./Composer.js";
 import { ContextOverlay } from "./ContextOverlay.js";
+import { GitOverlay } from "./GitOverlay.js";
 import { PickerOverlay } from "./PickerOverlay.js";
 import { TranscriptItem } from "./TranscriptItem.js";
 import { TrayDock } from "./TrayDock.js";
@@ -104,6 +105,7 @@ export function createMotokoSurface(
         />
         <WorkTapeOverlay store={store} now={now} />
         <ContextOverlay store={store} />
+        <GitOverlay store={store} />
         <Show when={store.toastMessage}>
           {(toast) => (
             <toast
@@ -120,12 +122,17 @@ export function createMotokoSurface(
   const mountedSurface = surface;
   if (editorNode && store.picker() === null) mountedSurface.focus(editorNode);
 
-  // Keep focus aligned when overlays open/close
+  // Keep focus aligned when overlays open/close so keys never leak into the
+  // composer editor behind a modal overlay (context / git / Work Tape).
   effect(() => {
     const p = store.picker();
+    const modalOverlayOpen =
+      store.contextOverlay() !== null || store.gitOverlay() !== null || store.tapeOpen();
     if (p !== null && pickerNode) {
       mountedSurface.focus(pickerNode);
-    } else if (p === null && editorNode) {
+    } else if (modalOverlayOpen) {
+      mountedSurface.focus(null);
+    } else if (editorNode) {
       mountedSurface.focus(editorNode);
     }
   });

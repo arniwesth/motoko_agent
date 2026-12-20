@@ -43,10 +43,98 @@ export const MOTOKO_SURFACE_CSS = `
   align-items: center;
 }
 .sf-overlay.sz-lg[data-role="omp.overlay.report"] .sf-ov-card {
-  width: min(760px, 92vw);
+  width: min(840px, 94vw);
 }
 .sf-overlay[data-role="omp.overlay.report"] [data-role="omp.report.body"] {
   max-height: min(560px, 78vh);
+}
+[data-role="motoko.git.toolbar"] {
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--l1);
+}
+[data-role="motoko.git.split"] {
+  align-items: stretch;
+  gap: 14px;
+  min-height: 300px;
+}
+[data-role="motoko.git.list"] {
+  flex: 0 0 265px;
+  min-width: 220px;
+  max-width: 290px;
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  align-items: stretch;
+}
+[data-role="motoko.git.list"] > .sf-row {
+  width: 100%;
+  box-sizing: border-box;
+}
+.sf-row[data-role="motoko.git.row"] {
+  position: relative;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sf-row[data-role="motoko.git.row"]:hover {
+  background-color: var(--fill-1);
+}
+.sf-row[data-role="motoko.git.row"][data-mark="pick"] {
+  background-color: var(--fill-2);
+  border-radius: 6px;
+}
+.sf-row[data-role="motoko.git.row"][data-mark="pick"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.sf-row[data-role="motoko.git.row"][data-mark="pick"] .sf-text[data-role="motoko.git.label"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+[data-role="motoko.git.code"] {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+}
+[data-role="motoko.git.hash"] {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+[data-role="motoko.git.meta"],
+[data-role="motoko.git.stat"] {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--t3);
+}
+[data-role="motoko.git.preview"] {
+  flex: 1 1 420px;
+  min-width: 0;
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  align-items: stretch;
+  padding-left: 16px;
+  box-shadow: inset 1px 0 0 var(--l1);
+}
+[data-role="motoko.git.preview-head"] {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--l1);
+}
+[data-role="motoko.git.empty"] {
+  padding: 14px 8px;
+}
+[data-role="motoko.git.more"] {
+  padding: 6px 10px;
+  font-size: 11px;
+}
+[data-role="motoko.git.hint"] {
+  font-size: 11px;
+  color: var(--t3);
 }
 [data-role="motoko.context.split"] {
   align-items: stretch;

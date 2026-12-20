@@ -149,6 +149,28 @@ const contextCommand: SlashCommand = {
 };
 
 // ---------------------------------------------------------------------------
+// Command: /git & /branch
+// ---------------------------------------------------------------------------
+
+const gitCommand: SlashCommand = {
+  name: "git",
+  description: "Inspect git branch, working-tree diffs, and recent commits",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showGitOverlay();
+  },
+};
+
+const branchCommand: SlashCommand = {
+  name: "branch",
+  description: "Inspect local git branches and upstream status",
+
+  execute(_args: string, ctx: SlashCommandHandlerCtx) {
+    ctx.ui.showGitOverlay("branches");
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Public registry
 // ---------------------------------------------------------------------------
 
@@ -158,6 +180,8 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
   restartCommand,
   profileCommand,
   contextCommand,
+  gitCommand,
+  branchCommand,
 ];
 
 // ---------------------------------------------------------------------------

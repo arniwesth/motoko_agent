@@ -45,6 +45,16 @@ describe("parseSlashCommand", () => {
     expect(result!.args).toBe("");
   });
 
+  it("parses /git and /branch with no args", () => {
+    const git = parseSlashCommand("/git");
+    expect(git).not.toBeNull();
+    expect(git!.cmd.name).toBe("git");
+
+    const branch = parseSlashCommand("/branch");
+    expect(branch).not.toBeNull();
+    expect(branch!.cmd.name).toBe("branch");
+  });
+
   it("returns null for unknown command", () => {
     expect(parseSlashCommand("/something")).toBeNull();
     expect(parseSlashCommand("/unknown arg1 arg2")).toBeNull();
@@ -69,6 +79,8 @@ describe("createCommandAutocompleteProvider", () => {
     expect(result!.items.map((i) => i.label)).toContain("/model");
     expect(result!.items.map((i) => i.label)).toContain("/abort");
     expect(result!.items.map((i) => i.label)).toContain("/context");
+    expect(result!.items.map((i) => i.label)).toContain("/git");
+    expect(result!.items.map((i) => i.label)).toContain("/branch");
   });
 
   it("filters command names by prefix", async () => {

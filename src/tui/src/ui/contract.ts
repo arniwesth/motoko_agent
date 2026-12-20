@@ -5,6 +5,7 @@
 // surface, and test doubles satisfy the same interface cleanly.
 
 import type { AgentEvent, RuntimeProcess, SuspendedChild } from "../runtime-process.js";
+import type { GitOverlayTab } from "./git-inspect.js";
 
 export type HistoryTextStyle = "dim" | "red" | "green" | "cyan";
 
@@ -41,6 +42,7 @@ export interface MotokoUI {
   showModelPicker(): void;
   showProfilePicker(): void;
   showContextOverlay(): void;
+  showGitOverlay(tab?: GitOverlayTab): void;
 
   stop(): void;
 }

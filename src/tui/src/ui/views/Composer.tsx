@@ -6,7 +6,9 @@
 // and `app/tern-surface/styles/omp-composer.css`).
 
 import { nativeRendering, Show, type Accessor, type JSXNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
+import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { createCommandAutocompleteProvider, type AutocompleteItem } from "../../commands.js";
+import { describeGitSummary, isGitSummaryDirty } from "../git-inspect.js";
 import { formatContextUsage } from "../helpers/legacy.js";
 import type { MotokoUI } from "../contract.js";
 import type { MotokoUIStore } from "../store.js";
@@ -90,6 +92,43 @@ export function Composer({
 
   const handleEditorKey = (key: KeyEvent): boolean => {
     if (key.kind === "release") return false;
+    if (store.gitOverlay() !== null) {
+      if (key.id === "ctrl+c") return false;
+      if (key.id === "escape") return store.handleEscape();
+      if (key.id === "up" || key.id === "k") {
+        store.moveGitSelection(-1);
+        return true;
+      }
+      if (key.id === "down" || key.id === "j") {
+        store.moveGitSelection(1);
+        return true;
+      }
+      if (key.id === "tab" || key.id === "right" || key.id === "l") {
+        store.cycleGitTab(1);
+        return true;
+      }
+      if (key.id === "shift+tab" || key.id === "left" || key.id === "h") {
+        store.cycleGitTab(-1);
+        return true;
+      }
+      if (key.id === "1") {
+        store.setGitTab("changes");
+        return true;
+      }
+      if (key.id === "2") {
+        store.setGitTab("commits");
+        return true;
+      }
+      if (key.id === "3") {
+        store.setGitTab("branches");
+        return true;
+      }
+      if (key.id === "r") {
+        store.refreshGitOverlay();
+        return true;
+      }
+      return true;
+    }
     if (store.contextOverlay() !== null) {
       if (key.id === "ctrl+c") return false;
       if (key.id === "escape") return store.handleEscape();
@@ -230,7 +269,7 @@ export function Composer({
             if (store.isParked()) return "Type operator input to wake…";
             if (store.runState() === "suspended") return "Send \"continue\" to resume this run…";
             if (store.isWaiting()) return "Task running — Esc to interrupt, /abort to stop…";
-            return "Ask Motoko anything… (/model, /profile, /context, /restart)";
+            return "Ask Motoko anything… (/model, /profile, /context, /git)";
           }}
           prompt={[{ t: "› ", s: "accent strong" }]}
           sendable={store.isSendable}
@@ -290,8 +329,30 @@ export function Composer({
               role="omp.composer.fact"
               icon="git-branch"
               priority={3}
-              spans={() => [{ t: store.branch(), s: "muted path" }]}
-              title={() => `Git branch: ${store.branch()}`}
+              tone={() => (isGitSummaryDirty(store.gitSummary()) ? "warning" : undefined)}
+              spans={() => {
+                const name = store.branch();
+                const s = store.gitSummary();
+                const spans: TspSpan[] = [{ t: name, s: isGitSummaryDirty(s) ? "warning" : "muted path" }];
+                if (s) {
+                  if (s.stagedCount > 0) spans.push({ t: ` +${s.stagedCount}`, s: "success" });
+                  if (s.modifiedCount + s.conflictedCount > 0) {
+                    spans.push({ t: ` *${s.modifiedCount + s.conflictedCount}`, s: "warning" });
+                  }
+                  if (s.untrackedCount > 0) spans.push({ t: ` ?${s.untrackedCount}`, s: "dim" });
+                  if (s.ahead > 0) spans.push({ t: ` ↑${s.ahead}`, s: "accent" });
+                  if (s.behind > 0) spans.push({ t: ` ↓${s.behind}`, s: "dim" });
+                }
+                return spans;
+              }}
+              title={() => {
+                const s = store.gitSummary();
+                return s
+                  ? `${describeGitSummary(s)} — click or /git to inspect`
+                  : `Git branch: ${store.branch()} — click or /git to inspect`;
+              }}
+              actions={{ click: "git.open" }}
+              onAction={() => store.openGitOverlay()}
             />
           </Show>
           <Show when={() => !nativeRendering() && store.contextUsage() !== undefined}>

@@ -4,7 +4,6 @@
 // Renders one reactive TSP surface natively inside Tern and via @oh-my-pi/pi-tui's
 // synchronized ANSI terminal backend everywhere else (including herdr).
 
-import { execSync } from "node:child_process";
 import { effect, signal, startHost, type Host } from "@oh-my-pi/pi-tui";
 import { installNativeStylesheet } from "@oh-my-pi/pi-tui/native/stylesheets";
 import { reportRunState as reportRunStateToHerdr } from "../herdr-agent-state.js";
@@ -12,6 +11,7 @@ import { fetchDynamicModelsFromEnv } from "../models.js";
 import { formatProcessMemory, MemorySampler } from "../process-memory.js";
 import type { AgentEvent, RuntimeProcess, SuspendedChild } from "../runtime-process.js";
 import type { MotokoUI, MotokoUIOptions } from "./contract.js";
+import { collectGitSummary, type GitOverlayTab } from "./git-inspect.js";
 import { handleGlobalKey } from "./keybindings.js";
 import { MotokoUIStore } from "./store.js";
 import { TernStatusReporter } from "./tern-status.js";
@@ -34,21 +34,19 @@ export class AgentUI implements MotokoUI {
   private readonly sigintListener: () => void;
 
   constructor(options: MotokoUIOptions = {}) {
-    let branch = "";
-    try {
-      branch = execSync("git rev-parse --abbrev-ref HEAD", { stdio: ["ignore", "pipe", "ignore"] })
-        .toString()
-        .trim();
-    } catch {
-      // Outside a git checkout — leave branch empty.
-    }
+    const gitSummary = collectGitSummary();
+    const branch = gitSummary?.branch ?? "";
 
     this.ternStatus = new TernStatusReporter();
     this.store = new MotokoUIStore(options, {
       branch,
+      gitSummary,
       onRunState: (state) => {
         reportRunStateToHerdr(state);
         this.ternStatus.report(state);
+        if (state === "done" || state === "error" || state === "suspended") {
+          this.store.refreshGitSummary();
+        }
       },
     });
 
@@ -242,6 +240,10 @@ export class AgentUI implements MotokoUI {
 
   showContextOverlay(): void {
     this.store.openContextOverlay();
+  }
+
+  showGitOverlay(tab?: GitOverlayTab): void {
+    this.store.openGitOverlay(tab);
   }
 
   stop(): void {

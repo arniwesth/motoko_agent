@@ -41,6 +41,18 @@ import {
   type StaticContextProbe,
 } from "./context-breakdown.js";
 import {
+  collectGitSnapshot,
+  collectGitSummary,
+  loadGitCommitDiff,
+  loadGitFileDiff,
+  type GitInspectDeps,
+  type GitOverlayTab,
+  type GitSnapshot,
+  type GitSummary,
+  type LoadedCommitDetail,
+  type LoadedGitDiff,
+} from "./git-inspect.js";
+import {
   classifyToolCall,
   formatDiffMetaStat,
   inferLangFromPath,
@@ -82,6 +94,8 @@ export interface MotokoUIStoreDeps {
   readonly clock?: () => number;
   readonly cwd?: string;
   readonly branch?: string;
+  readonly gitSummary?: GitSummary | null;
+  readonly gitInspectDeps?: GitInspectDeps;
   readonly onRunState?: (state: RunState) => void;
   readonly registerImage?: (data: unknown, mime?: string, cwd?: string) => RegisteredImageBlob | null;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -161,6 +175,12 @@ export class MotokoUIStore {
   readonly contextLimit: Signal<number> = signal(0);
   readonly contextOverlay: Signal<ContextBreakdown | null> = signal(null);
   readonly contextSelectedId: Signal<ContextCategoryId> = signal<ContextCategoryId>("systemPrompt");
+  readonly gitSummary: Signal<GitSummary | null>;
+  readonly gitOverlay: Signal<GitSnapshot | null> = signal(null);
+  readonly gitTab: Signal<GitOverlayTab> = signal<GitOverlayTab>("changes");
+  readonly gitSelectedId: Signal<string | null> = signal<string | null>(null);
+  readonly gitFileDiff: Signal<LoadedGitDiff | null> = signal(null);
+  readonly gitCommitDetail: Signal<LoadedCommitDetail | null> = signal(null);
   readonly memoryLabel: Signal<string> = signal("");
   readonly slowHint: Signal<string | null> = signal(null);
   readonly composeFooterStatus: Signal<string> = signal("");
@@ -216,6 +236,9 @@ export class MotokoUIStore {
   private readonly registerImage: (data: unknown, mime?: string, cwd?: string) => RegisteredImageBlob | null;
   private readonly env: Readonly<Record<string, string | undefined>>;
   private readonly staticContextProbe?: StaticContextProbe;
+  private readonly gitInspectDeps?: GitInspectDeps;
+  private readonly gitFileDiffCache = new Map<string, LoadedGitDiff>();
+  private readonly gitCommitDetailCache = new Map<string, LoadedCommitDetail>();
   private readonly finalOnly: boolean;
   private readonly composeAutoCollapse: boolean;
   private readonly composeVerbose: boolean;
@@ -260,9 +283,11 @@ export class MotokoUIStore {
     const env = deps.env ?? process.env;
     this.env = env;
     this.staticContextProbe = deps.staticContextProbe;
+    this.gitInspectDeps = deps.gitInspectDeps;
 
     this.version = options.version ?? "0.0.0";
-    this.branch = signal(deps.branch ?? "");
+    this.gitSummary = signal(deps.gitSummary ?? null);
+    this.branch = signal(deps.branch ?? deps.gitSummary?.branch ?? "");
     this.ailangVersion = signal(options.ailangVersion ?? "unknown");
     this.model = signal(options.model ?? "");
     const initialLimit =
@@ -290,7 +315,14 @@ export class MotokoUIStore {
       return s === "parked" || s === "suspended_child";
     });
     this.isSendable = computed(() => {
-      if (this.picker() !== null || this.tapeOpen() || this.contextOverlay() !== null) return false;
+      if (
+        this.picker() !== null ||
+        this.tapeOpen() ||
+        this.contextOverlay() !== null ||
+        this.gitOverlay() !== null
+      ) {
+        return false;
+      }
       const s = this.runState();
       return (
         this.awaitingTask() ||
@@ -778,6 +810,7 @@ export class MotokoUIStore {
       showModelPicker: () => this.onRequestModelPicker?.(),
       showProfilePicker: () => this.onRequestProfilePicker?.(),
       showContextOverlay: () => this.openContextOverlay(),
+      showGitOverlay: (tab) => this.openGitOverlay(tab),
       stop: () => {},
     };
   }
@@ -793,6 +826,10 @@ export class MotokoUIStore {
 
   /** Handle Esc in priority order: overlay -> completion -> tray peek -> interrupt. Returns true if consumed. */
   handleEscape(): boolean {
+    if (this.gitOverlay() !== null) {
+      this.closeGitOverlay();
+      return true;
+    }
     if (this.contextOverlay() !== null) {
       this.contextOverlay.set(null);
       return true;
@@ -979,6 +1016,9 @@ export class MotokoUIStore {
     batch(() => {
       this.picker.set(null);
       this.tapeOpen.set(false);
+      this.gitOverlay.set(null);
+      this.gitFileDiff.set(null);
+      this.gitCommitDetail.set(null);
       this.completion.set(null);
       this.contextSelectedId.set(firstValid);
       this.contextOverlay.set(breakdown);
@@ -1001,6 +1041,185 @@ export class MotokoUIStore {
     const next = (start + delta + ov.categories.length) % ov.categories.length;
     const target = ov.categories[next];
     if (target) this.contextSelectedId.set(target.id);
+  }
+
+  // ── Git / Branch inspector overlay ───────────────────────────────────────
+
+  refreshGitSummary(): void {
+    const summary = collectGitSummary(this.cwd, this.gitInspectDeps);
+    if (!summary) return;
+    batch(() => {
+      this.gitSummary.set(summary);
+      if (summary.branch) this.branch.set(summary.branch);
+    });
+  }
+
+  private gitIdsForTab(snap: GitSnapshot, tab: GitOverlayTab): string[] {
+    if (tab === "changes") return snap.files.map((f) => f.id);
+    if (tab === "commits") return snap.commits.map((c) => c.fullHash);
+    return snap.branches.map((b) => b.name);
+  }
+
+  private syncGitPreviewForSelection(snap: GitSnapshot, tab: GitOverlayTab, selectedId: string | null): void {
+    if (!snap.available || !selectedId) {
+      this.gitFileDiff.set(null);
+      this.gitCommitDetail.set(null);
+      return;
+    }
+    if (tab === "changes") {
+      this.gitCommitDetail.set(null);
+      const file = snap.files.find((f) => f.id === selectedId);
+      if (!file) {
+        this.gitFileDiff.set(null);
+        return;
+      }
+      let diff = this.gitFileDiffCache.get(file.id);
+      if (!diff) {
+        diff = loadGitFileDiff(snap.repoRoot, file, this.gitInspectDeps);
+        this.gitFileDiffCache.set(file.id, diff);
+      }
+      this.gitFileDiff.set(diff);
+      return;
+    }
+    if (tab === "commits") {
+      this.gitFileDiff.set(null);
+      const commit = snap.commits.find((c) => c.fullHash === selectedId);
+      if (!commit) {
+        this.gitCommitDetail.set(null);
+        return;
+      }
+      let detail = this.gitCommitDetailCache.get(commit.fullHash);
+      if (!detail) {
+        detail = loadGitCommitDiff(snap.repoRoot, commit.fullHash, this.gitInspectDeps);
+        this.gitCommitDetailCache.set(commit.fullHash, detail);
+      }
+      this.gitCommitDetail.set(detail);
+      return;
+    }
+    this.gitFileDiff.set(null);
+    this.gitCommitDetail.set(null);
+  }
+
+  openGitOverlay(initialTab?: GitOverlayTab, override?: GitSnapshot): void {
+    const snap = override ?? collectGitSnapshot(this.cwd, this.gitInspectDeps);
+    this.gitFileDiffCache.clear();
+    this.gitCommitDetailCache.clear();
+
+    const chosenTab: GitOverlayTab =
+      initialTab ??
+      (snap.files.length > 0 ? "changes" : snap.commits.length > 0 ? "commits" : "branches");
+    const ids = this.gitIdsForTab(snap, chosenTab);
+    const firstId = ids[0] ?? null;
+
+    batch(() => {
+      this.picker.set(null);
+      this.tapeOpen.set(false);
+      this.contextOverlay.set(null);
+      this.completion.set(null);
+      if (snap.available) {
+        this.gitSummary.set({
+          branch: snap.branch,
+          detached: snap.detached,
+          commit: snap.commit,
+          upstream: snap.upstream,
+          ahead: snap.ahead,
+          behind: snap.behind,
+          stagedCount: snap.stagedCount,
+          modifiedCount: snap.modifiedCount,
+          untrackedCount: snap.untrackedCount,
+          conflictedCount: snap.conflictedCount,
+        });
+        if (snap.branch) this.branch.set(snap.branch);
+      }
+      this.gitTab.set(chosenTab);
+      this.gitSelectedId.set(firstId);
+      this.gitOverlay.set(snap);
+      this.syncGitPreviewForSelection(snap, chosenTab, firstId);
+    });
+  }
+
+  closeGitOverlay(): void {
+    batch(() => {
+      this.gitOverlay.set(null);
+      this.gitFileDiff.set(null);
+      this.gitCommitDetail.set(null);
+    });
+  }
+
+  refreshGitOverlay(override?: GitSnapshot): void {
+    const cur = this.gitOverlay();
+    if (!cur && !override) return;
+    const prevTab = this.gitTab();
+    const prevSelected = this.gitSelectedId();
+    const snap = override ?? collectGitSnapshot(this.cwd, this.gitInspectDeps);
+    this.gitFileDiffCache.clear();
+    this.gitCommitDetailCache.clear();
+
+    const ids = this.gitIdsForTab(snap, prevTab);
+    const nextId = prevSelected && ids.includes(prevSelected) ? prevSelected : (ids[0] ?? null);
+
+    batch(() => {
+      if (snap.available) {
+        this.gitSummary.set({
+          branch: snap.branch,
+          detached: snap.detached,
+          commit: snap.commit,
+          upstream: snap.upstream,
+          ahead: snap.ahead,
+          behind: snap.behind,
+          stagedCount: snap.stagedCount,
+          modifiedCount: snap.modifiedCount,
+          untrackedCount: snap.untrackedCount,
+          conflictedCount: snap.conflictedCount,
+        });
+        if (snap.branch) this.branch.set(snap.branch);
+      }
+      this.gitSelectedId.set(nextId);
+      this.gitOverlay.set(snap);
+      this.syncGitPreviewForSelection(snap, prevTab, nextId);
+    });
+  }
+
+  setGitTab(tab: GitOverlayTab): void {
+    const snap = this.gitOverlay();
+    if (!snap) return;
+    const ids = this.gitIdsForTab(snap, tab);
+    const firstId = ids[0] ?? null;
+    batch(() => {
+      this.gitTab.set(tab);
+      this.gitSelectedId.set(firstId);
+      this.syncGitPreviewForSelection(snap, tab, firstId);
+    });
+  }
+
+  cycleGitTab(delta: number): void {
+    const order: readonly GitOverlayTab[] = ["changes", "commits", "branches"];
+    const idx = order.indexOf(this.gitTab());
+    const start = idx === -1 ? 0 : idx;
+    const next = order[(start + delta + order.length) % order.length]!;
+    this.setGitTab(next);
+  }
+
+  selectGitItem(id: string): void {
+    const snap = this.gitOverlay();
+    if (!snap) return;
+    const tab = this.gitTab();
+    batch(() => {
+      this.gitSelectedId.set(id);
+      this.syncGitPreviewForSelection(snap, tab, id);
+    });
+  }
+
+  moveGitSelection(delta: number): void {
+    const snap = this.gitOverlay();
+    if (!snap) return;
+    const tab = this.gitTab();
+    const ids = this.gitIdsForTab(snap, tab);
+    if (ids.length === 0) return;
+    const idx = ids.indexOf(this.gitSelectedId() ?? "");
+    const start = idx === -1 ? 0 : idx;
+    const next = ids[(start + delta + ids.length) % ids.length];
+    if (next) this.selectGitItem(next);
   }
 
   // ── Tray & Tape actions ──────────────────────────────────────────────────

@@ -378,4 +378,136 @@ describe("Motoko surface ANSI terminal backend (Tier 3)", () => {
 
     term.dispose();
   });
+
+  it("opens Git / Branch overlay from /git and clickable branch chip with native <tabs> and <diff>", () => {
+    const sampleDiff = [
+      "diff --git a/src/tui/src/ui/views/Composer.tsx b/src/tui/src/ui/views/Composer.tsx",
+      "--- a/src/tui/src/ui/views/Composer.tsx",
+      "+++ b/src/tui/src/ui/views/Composer.tsx",
+      "@@ -285,3 +285,4 @@",
+      "   <seg key=\"branch\" />",
+      "+  actions={{ click: \"git.open\" }}",
+    ].join("\n");
+
+    const store = new MotokoUIStore(
+      { version: "0.2.0", model: "openrouter/deepseek/deepseek-v4.1-flash-1214", profile: "default" },
+      {
+        clock: () => CORPUS_NOW,
+        branch: "feat/tern-native-ui",
+        gitSummary: {
+          branch: "feat/tern-native-ui",
+          detached: false,
+          commit: "f37b8ad",
+          upstream: "origin/feat/tern-native-ui",
+          ahead: 1,
+          behind: 0,
+          stagedCount: 0,
+          modifiedCount: 1,
+          untrackedCount: 0,
+          conflictedCount: 0,
+        },
+        gitInspectDeps: {
+          now: () => CORPUS_NOW,
+          execGit: (args) => {
+            if (args[0] === "rev-parse") return "/repo\n";
+            if (args[0] === "status") {
+              return [
+                "# branch.oid f37b8ad500000000000000000000000000000000",
+                "# branch.head feat/tern-native-ui",
+                "# branch.upstream origin/feat/tern-native-ui",
+                "# branch.ab +1 -0",
+                "1 .M N... 100644 100644 100644 aaa bbb src/tui/src/ui/views/Composer.tsx",
+              ].join("\n");
+            }
+            if (args[0] === "diff" && args[1] === "--numstat") {
+              return "1\t0\tsrc/tui/src/ui/views/Composer.tsx\n";
+            }
+            if (args[0] === "diff" && args[1] === "--cached") return "";
+            if (args[0] === "diff") return sampleDiff;
+            if (args[0] === "log") {
+              return "f37b8ad\x1ff37b8ad50000\x1fFix composer branch chip\x1fmotoko-agent\x1f10 minutes ago\x1fHEAD -> feat/tern-native-ui\n";
+            }
+            if (args[0] === "branch") {
+              return [
+                "*\x1ffeat/tern-native-ui\x1forigin/feat/tern-native-ui\x1fahead 1\x1ff37b8ad\x1fFix composer branch chip",
+                " \x1fmain\x1forigin/main\x1f\x1f1111111\x1fMain tip",
+              ].join("\n");
+            }
+            if (args[0] === "show" && args.includes("--shortstat")) {
+              return " 1 file changed, 1 insertion(+)\n";
+            }
+            if (args[0] === "show") return sampleDiff;
+            return "";
+          },
+        },
+      },
+    );
+    store.setAwaitingTask(true);
+
+    const { surface, focusEditor } = createMotokoSurface(store);
+    const term = createTestTerminal(() => ({}), {
+      surface,
+      columns: 120,
+      rows: 36,
+      onKey: (k) => handleGlobalKey(k, store),
+    });
+    focusEditor();
+
+    // Verify composer branch chip has clickable action wired
+    const env = staticEnvironment(PLAIN_THEME, { now: CORPUS_NOW });
+    const dockNodes = surface.dock().flatMap((n) => collectNodes(describeTree(n, env, 120)));
+    const branchSeg = dockNodes.find((n) => {
+      if (n.k !== "seg") return false;
+      const p = n.p as Record<string, unknown> | undefined;
+      const acts = p?.actions as Record<string, unknown> | undefined;
+      return acts?.click === "git.open";
+    });
+    expect(branchSeg).toBeDefined();
+
+    // Open via /git slash command
+    term.type("/git");
+    term.press("enter");
+    term.render();
+
+    expect(store.gitOverlay()).not.toBeNull();
+    expect(store.gitTab()).toBe("changes");
+    expect(store.gitSelectedId()).toBe("unstaged:src/tui/src/ui/views/Composer.tsx");
+
+    // Verify TSP layer contains canonical omp.overlay.report + <tabs> + <diff>
+    const layerNodes = surface.layer().flatMap((n) => collectNodes(describeTree(n, env, 120)));
+    expect(
+      layerNodes.some(
+        (n) => n.k === "overlay" && (n.p as Record<string, unknown> | undefined)?.role === "omp.overlay.report",
+      ),
+    ).toBe(true);
+    expect(layerNodes.some((n) => n.k === "tabs")).toBe(true);
+    expect(layerNodes.some((n) => n.k === "diff")).toBe(true);
+
+    // Tab switches to Commits, then Branches
+    term.press("tab");
+    expect(store.gitTab()).toBe("commits");
+    expect(store.gitSelectedId()).toBe("f37b8ad50000");
+
+    term.press("tab");
+    expect(store.gitTab()).toBe("branches");
+    expect(store.gitSelectedId()).toBe("feat/tern-native-ui");
+
+    // Arrow moves to main branch
+    term.press("down");
+    expect(store.gitSelectedId()).toBe("main");
+
+    // Ctrl+C still passes through to global abort while git overlay is open
+    let aborts = 0;
+    store.onAbort = () => {
+      aborts += 1;
+    };
+    term.press("ctrl+c");
+    expect(aborts).toBe(1);
+
+    // Esc closes overlay cleanly
+    term.press("escape");
+    expect(store.gitOverlay()).toBeNull();
+
+    term.dispose();
+  });
 });
