@@ -24,6 +24,23 @@ function compactTokens(n: number): string {
   return String(n);
 }
 
+/**
+ * Compact model label for the composer pill (matching omp's short pill display)
+ * so long routed IDs like `openrouter/deepseek/deepseek-v4.1-flash-1214` don't
+ * crowd out Tern's native folder / git-branch / PR chips in `omp.composer.bar`.
+ * The full model ID remains in the tooltip, WelcomeCard, /model picker, and /context.
+ */
+function shortModelLabel(model: string): string {
+  const trimmed = model.trim();
+  if (!trimmed) return "select model";
+  if (trimmed === "openrouter/auto") return trimmed;
+  const parts = trimmed.split("/").filter(Boolean);
+  if (parts.length >= 2) {
+    return parts[parts.length - 1]!;
+  }
+  return trimmed;
+}
+
 export function Composer({
   store,
   uiFacade,
@@ -244,7 +261,7 @@ export function Composer({
           <icon key="icon" name="model" />
           <text
             key="name"
-            spans={() => [{ t: store.model() || "select model" }]}
+            spans={() => [{ t: shortModelLabel(store.model()) }]}
             wrap="none"
           />
           <icon key="chev" name="chev" />
@@ -267,12 +284,14 @@ export function Composer({
         </row>
 
         <status key="extras" role="omp.composer.extras" grow={1} transparent={true}>
-          <Show when={() => !checkoutShown() && !nativeRendering() && store.branch().length > 0}>
+          <Show when={() => !checkoutShown() && store.branch().length > 0}>
             <seg
               key="branch"
               role="omp.composer.fact"
-              priority={2}
+              icon="git-branch"
+              priority={3}
               spans={() => [{ t: store.branch(), s: "muted path" }]}
+              title={() => `Git branch: ${store.branch()}`}
             />
           </Show>
           <Show when={() => !nativeRendering() && store.contextUsage() !== undefined}>
