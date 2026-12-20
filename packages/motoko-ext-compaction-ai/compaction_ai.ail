@@ -112,6 +112,15 @@ Goal / Constraints / Progress / Key Decisions / Next Steps / Critical Context.
 Preserve exact paths, symbol names, errors and resolutions, stop conditions, progress gates, and status cadence.
 End with a CUMULATIVE FILE OPERATIONS line listing every known file read, created, modified, or deleted.
 
+STRICT SIZE LIMITS (aim for ~800-1,200 words; hard cap 2,500 words; never dump raw logs, code, or tables):
+- Goal: max 3 lines
+- Constraints: max 6 short bullets
+- Progress: max 10 short bullets (verified facts and numbers only)
+- Key Decisions: max 6 short bullets
+- Next Steps: max 6 short bullets
+- Critical Context: max 10 short bullets (exact paths, symbols, schemas/headers, key numbers)
+- CUMULATIVE FILE OPERATIONS: 1 compact line of paths only
+
 Do not frame this as a new session, fresh context window, or handoff. Do not ask the user what to do
 next unless the old turns prove the original task is complete.
 
@@ -121,16 +130,25 @@ ${old_text}
 RECENT TURNS (keep these verbatim - ${show(recent_count)} messages):
 [... see recent context ...]
 
-Provide a concise summary that captures essential context for continuing the original task.
-
-Reply with the summary text only. Do not call any tools: you are summarizing, not acting."
+Reply with the concise summary text only. Do not call any tools: you are summarizing, not acting."
 }
 
 func update_summarization_prompt(previous_summary: string, delta: [Msg], recent_turns: [Msg]) -> string {
-  "Update the structured compaction summary using only the new turns below.
-Preserve every still-relevant fact and the cumulative file-operation line from PREVIOUS SUMMARY; add facts from NEW TURNS.
+  "Update the structured compaction summary using the new turns below.
+Consolidate and prune superseded attempts, resolved debugging traces, and verbose raw logs.
+DO NOT copy PREVIOUS SUMMARY verbatim — rewrite it shorter, merging duplicate bullets and deleting obsolete details.
+Retain only verified current state, exact paths, symbol names, schemas/headers, open constraints, decisions, remaining steps, and the cumulative file-operation line.
 Use exactly these headings: Goal / Constraints / Progress / Key Decisions / Next Steps / Critical Context.
-Preserve exact paths and symbol names. End with one CUMULATIVE FILE OPERATIONS line.
+End with one CUMULATIVE FILE OPERATIONS line.
+
+STRICT SIZE LIMITS (aim for ~800-1,200 words; hard cap 2,500 words; never dump raw logs, code, or tables):
+- Goal: max 3 lines
+- Constraints: max 6 short bullets
+- Progress: max 10 short bullets (verified facts and numbers only)
+- Key Decisions: max 6 short bullets
+- Next Steps: max 6 short bullets
+- Critical Context: max 10 short bullets (exact paths, symbols, schemas/headers, key numbers)
+- CUMULATIVE FILE OPERATIONS: 1 compact line of paths only
 
 PREVIOUS SUMMARY:
 ${previous_summary}
@@ -140,7 +158,7 @@ ${format_msgs_for_summary(delta)}
 
 VERBATIM TAIL (${show(list_length(recent_turns))} messages) follows outside the summary.
 
-Reply with the summary text only. Do not call any tools: you are summarizing, not acting."
+Reply with the concise summary text only. Do not call any tools: you are summarizing, not acting."
 }
 
 -- Number of summarizer attempts before giving up. A transient provider
@@ -174,7 +192,7 @@ func summarize_attempt(ctx: AiCtx, prompt: string, model: string, attempts_left:
          else { result: Err("empty summary"), next_state: out.next_state })
       else { result: Ok(content), next_state: out.next_state },
     Err(msg) =>
-      if attempts_left > 1 then summarize_attempt(ctx, prompt, model, attempts_left - 1, out.next_state)
+      if attempts_left > 1 && not contains(msg, "LengthTruncated") then summarize_attempt(ctx, prompt, model, attempts_left - 1, out.next_state)
       else { result: Err(msg), next_state: out.next_state }
   }
 }
@@ -518,6 +536,7 @@ func is_context_overflow(reason: string) -> bool {
 
 func summarizer_reason_class(reason: string) -> string {
   if reason == "empty summary" then "empty_response"
+  else if contains(reason, "LengthTruncated") then "length_truncated"
   else if is_context_overflow(reason) then "context_overflow"
   else "provider_error"
 }
@@ -636,7 +655,19 @@ export func compact_with_ai(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig) ->
             match s.result {
               Ok(summary) => {
                 let boundary = cache.boundary_marker + list_length(cut.old);
-                { decision: finalize_compaction(ctx, msgs, p.prefix, cut.recent, boundary, segment_digest(cut.old), summary, boundary, pct, true), next_state: s.next_state }
+                let prev_folded = split_at(p.rest, cache.boundary_marker).old;
+                let prev_compacted = p.prefix ++ [summary_msg(ctx, cache.summary, latest_runtime_status_result(prev_folded))] ++ tail;
+                let prev_pct = usage_percent(ctx, prev_compacted, ctx.context_limit);
+                let new_folded = split_at(p.rest, boundary).old;
+                let new_compacted = p.prefix ++ [summary_msg(ctx, summary, latest_runtime_status_result(new_folded))] ++ cut.recent;
+                let new_pct = usage_percent(ctx, new_compacted, ctx.context_limit);
+                -- Compare rolling refreshes against the previously compacted window,
+                -- not full uncompacted history; keep the prior valid summary if the
+                -- refresh would leave the active prompt larger (or hit LengthTruncated).
+                if new_pct > prev_pct then
+                  { decision: finalize_compaction(ctx, msgs, p.prefix, tail, cache.boundary_marker, segment_digest(tail), cache.summary, cache.boundary_marker, pct, false), next_state: s.next_state }
+                else
+                  { decision: finalize_compaction(ctx, msgs, p.prefix, cut.recent, boundary, segment_digest(cut.old), summary, boundary, pct, true), next_state: s.next_state }
               },
               -- `s.next_state`, not `ctx.world`: the update summarizer ran and
               -- failed, and the run degrades to the cached summary. The DECISION
@@ -751,6 +782,7 @@ func test_summarizer_reason_class_maps_context_overflow() -> bool
   tests [((), true)]
   {
     (summarizer_reason_class("400: This endpoint's maximum context length is 262144 tokens. However, you requested about 300000 tokens. Please reduce the length of either one.") == "context_overflow")
+      && (summarizer_reason_class("LengthTruncated: summarizer reply hit max_tokens") == "length_truncated")
       && (summarizer_reason_class("empty summary") == "empty_response")
       && (summarizer_reason_class("503: upstream connect error") == "provider_error")
   }
@@ -999,6 +1031,46 @@ func test_ai_valid_cache_reused_below_threshold() -> bool ! {AI, IO, Trace}
     }
   }
 
+func bloat_ai_step(world: ExtWorld, _model: string, _msgs: [Msg]) -> AiStepOutcome ! {AI, IO, Trace} {
+  { result: Ok(repeat_str(20, long_content())), next_state: world }
+}
+
+-- Rolling refreshes must compare against the previously compacted window and
+-- keep the valid cached summary when the replacement grows the active prompt.
+func test_ai_rolling_refresh_rejects_bloated_summary() -> bool ! {AI, IO, Trace}
+  {
+    let msgs = repeated_pairs(8, long_content());
+    let bloated = repeat_str(20, long_content());
+    let initial_cfg = { test_cfg(false) | keep_recent_tokens: 120 };
+    match compact_with_ai(test_ctx_stub(10, 1000, jo([])), msgs, initial_cfg).decision {
+      Compacted(_, _, artifacts) => {
+        let grown = msgs ++ old_pair(99, long_content());
+        let ctx_bloat = test_ctx_with(11, 1000, artifacts, bloat_ai_step);
+        let refresh_cfg = { initial_cfg | hard_override_pct: 1 };
+        match compact_with_ai(ctx_bloat, grown, refresh_cfg).decision {
+          Compacted(out, note, _) =>
+            contains(note, "AI-cache-reused")
+              && contains(summary_content(out), "stub summary of prior turns")
+              && not contains(summary_content(out), bloated),
+          _ => false
+        }
+      },
+      _ => false
+    }
+  }
+
+func test_prompts_include_word_cap_and_pruning_guidance() -> bool
+  tests [((), true)]
+  {
+    let p1 = summarization_prompt([], []);
+    let p2 = update_summarization_prompt("prev", [], []);
+    contains(p1, "STRICT SIZE LIMITS")
+      && contains(p1, "max 10 short bullets")
+      && contains(p2, "STRICT SIZE LIMITS")
+      && contains(p2, "DO NOT copy PREVIOUS SUMMARY verbatim")
+      && contains(p2, "Consolidate and prune")
+  }
+
 -- ---------------------------------------------------------------------------
 -- Tests `ailang test` will not run. Each of the functions below was an inline
 -- `tests [((), true)]` until AILANG v0.60.6, which refuses an inline test on a
@@ -1016,7 +1088,8 @@ export func run_effectful_tests() -> () ! {AI, IO, Trace} {
     ("test_ai_over_threshold_reuses_cache_without_passthrough", test_ai_over_threshold_reuses_cache_without_passthrough()),
     ("test_status_result_in_tail_leaves_summary_unchanged", test_status_result_in_tail_leaves_summary_unchanged()),
     ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored()),
-    ("test_ai_valid_cache_reused_below_threshold", test_ai_valid_cache_reused_below_threshold())
+    ("test_ai_valid_cache_reused_below_threshold", test_ai_valid_cache_reused_below_threshold()),
+    ("test_ai_rolling_refresh_rejects_bloated_summary", test_ai_rolling_refresh_rejects_bloated_summary())
   ])
 }
 

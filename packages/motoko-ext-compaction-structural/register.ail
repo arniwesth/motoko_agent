@@ -1,6 +1,8 @@
 module sunholo/motoko_ext_compaction_structural/register
 
-import std/json (jo)
+import std/env (getEnvOr)
+import std/fs (readFileResult)
+import std/json (Json, jo, decode)
 import pkg/sunholo/motoko_ext_abi/types (
   AiCtx,
   PureCtx,
@@ -45,13 +47,24 @@ func pre_step(ctx: AiCtx, msgs: [Msg]) -> PreStepOutcome ! {AI, IO, Trace} {
   { decision: compact_for_pre_step(pure_view(ctx), msgs), next_state: ctx.world }
 }
 
+func read_compaction_structural_json(profile_dir: string) -> Json ! {FS} {
+  match readFileResult("${profile_dir}/compaction_structural.json") {
+    Err(_) => jo([]),
+    Ok(content) => match decode(content) {
+      Err(_) => jo([]),
+      Ok(json) => json
+    }
+  }
+}
+
 -- ABI 8.0 (031 ADR-001 D2): `{ config, caps }`, the payload a named top-level
--- function bound directly. Nothing is captured at registration, so the
--- disclosed configuration is empty.
+-- function bound directly. Reads optional `compaction_structural.json` from
+-- `MOTOKO_PROFILE_DIR`, defaulting to `{}` (70 / 85 / 95).
 export func register_with_config(_cfg: a) -> ExtRegistration ! {Env, FS} {
+  let profile_dir = getEnvOr("MOTOKO_PROFILE_DIR", ".");
   -- Item 4 (6.0 trimming): only the atoms this extension binds with a real body.
   {
-    config: jo([]),
+    config: read_compaction_structural_json(profile_dir),
     caps: [
       Compactor(pre_step)
     ]
