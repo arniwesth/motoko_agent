@@ -1088,6 +1088,7 @@ export class MotokoUIStore {
         case "error":
           this.composeFooterStatus.set("");
           this.toolBatchProgress.set(null);
+          this.settleRunningWaits("error");
           this.setRunState("error");
           this.taskDone.set(true);
           this.pushEntry({
@@ -1424,6 +1425,7 @@ export class MotokoUIStore {
     }
     this.composeFooterStatus.set("");
     this.toolBatchProgress.set(null);
+    this.settleRunningWaits("done");
     this.settlePriorOpenEntries();
     this.setRunState("done");
     this.taskDone.set(true);
@@ -2188,11 +2190,83 @@ export class MotokoUIStore {
     this.trackedWaits.set(Array.from(existing.values()));
   }
 
+  /** Clear transcript, tray, and per-run bookkeeping for a clean new replay/session. */
+  resetSession(): void {
+    batch(() => {
+      this.entries.set([]);
+      this.trackedWaits.set([]);
+      this.trayPeekRef.set(null);
+      this.tapeOpen.set(false);
+      this.picker.set(null);
+      this.completion.set(null);
+      this.toastMessage.set(null);
+      this.contextUsage.set(undefined);
+      this.memoryLabel.set("");
+      this.slowHint.set(null);
+      this.composeFooterStatus.set("");
+      this.toolBatchProgress.set(null);
+      this.step.set(0);
+      this.taskDone.set(false);
+      this.awaitingTask.set(true);
+      this.suspendedChild = undefined;
+      this.streamBuffers.clear();
+      this.streamedSteps.clear();
+      this.streamRenderedSteps.clear();
+      this.toolsByKey.clear();
+      this.plannedKeysByStep.clear();
+      this.runtimeToPlannedKey.clear();
+      this.requestsUsingPlanned.clear();
+      this.toolBatches.clear();
+      this.activeBatchId = null;
+      this.scratchpadsByKey.clear();
+      this.composeById.clear();
+      this.composeSpans.clear();
+      this.composeAttemptMap.clear();
+      this.composeOrder.length = 0;
+      this.scratchpadOrder.length = 0;
+      this.selectedComposeIdx = -1;
+      this.selectedScratchpadIdx = -1;
+      this.allThoughts.length = 0;
+      this.selectedThoughtIdx = -1;
+      this.resumePending = false;
+      this.resumeSeedMessages = null;
+      this.missingDelegatedRequestId = null;
+      this.missingNativeRequestId = null;
+      this.setRunState("idle");
+    });
+  }
+
+  private settleRunningWaits(reason: string): void {
+    const waits = this.trackedWaits();
+    if (!waits.some((w) => w.status === "running")) return;
+    const nowMs = this.now();
+    this.trackedWaits.set(
+      waits.map((w) =>
+        w.status === "running"
+          ? { ...w, finishedAt: nowMs, status: "stopped", outcome: reason, detail: w.detail || `Ended on ${reason}` }
+          : w,
+      ),
+    );
+  }
+
   private onWakeReceived(event: Extract<AgentEvent, { type: "wake_received" }>): void {
     const nowMs = this.now();
     const updated = this.trackedWaits().map((w) => {
       if (w.requestId !== event.request_id) return w;
-      if (w.descriptor.id !== event.wait_id && event.wait_id !== "") return w;
+      if (w.descriptor.id !== event.wait_id && event.wait_id !== "") {
+        // Any-of wake semantics: once one wait resolves the park request,
+        // sibling waits on the same request_id are superseded.
+        if (w.status === "running") {
+          return {
+            ...w,
+            finishedAt: nowMs,
+            status: "stopped" as TspTrayStatus,
+            outcome: "superseded",
+            detail: `Superseded by ${event.wait_id || event.outcome}`,
+          };
+        }
+        return w;
+      }
       const status: TspTrayStatus =
         event.outcome === "settled" || event.outcome === "operator_input"
           ? "done"
