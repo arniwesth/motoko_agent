@@ -19,6 +19,7 @@ Also adds a deterministic UI-DST test suite + live Tern DST demo (`bun run demo:
 - feat(tui): add pure reactive `MotokoUIStore` (`src/tui/src/ui/store.ts`), OSC 7501 reporter (`tern-status.ts`), PNG/image blob helper (`blobs.ts`), and Tier 1 replay tests (`store.test.ts`); extract `NativeToolResult.payload` streams for AILANG v1.1.0 `ReadFile`/`EditFile`/`WriteFile`/`Search`/`ToolError`
 - feat(tui): implement `@oh-my-pi/pi-tui` JSX views (`AppSurface`, `WelcomeCard`, `ReplyBlock`, `ToolCard`, `ScratchpadCard`, `ComposeCard`, `WorkingRow`, `TrayDock`, `WorkTapeOverlay`, `Composer`, `PickerOverlay`) and preserve the `AgentUI` facade (`src/tui/src/ui.ts` -> `src/tui/src/ui/agent-ui.ts`)
 - feat(tui): render bundled Motoko header portrait (`320x320` Retina PNG) natively in `WelcomeCard` when running in Tern; align `Composer.tsx` roles (`omp.composer.*`) with `stencil-hq/tern`
+- feat(tui): add native Tern `/context` window breakdown overlay (`ContextOverlay.tsx`, `context-breakdown.ts`) using `omp.overlay.report`, `omp.context.*`, and stacked `<meter parts marks>` with auto-compaction threshold mark, hatched Auto-Compact Buffer, interactive category drilldown, and click-to-inspect from the composer context bar
 - feat(tui): add AILANG syntax highlighting (`tools/tern/syntaxes/ailang.sublime-syntax`, `tern-syntax.ts`, `bun run tern:install-syntax`, auto-install on Tern launch) aligned with Tern's `SCOPE_TOKENS`, plus `<code lang="ailang">` rendering in `ScratchpadCard` and a companion Tern plugin (`tools/tern/plugin/`)
 - feat(tui): add Tier 2 (`describeTree`), Tier 3 (`createTestTerminal`), Tier 4 headless `tern shot` E2E (`bun run test:tern`), seeded UI-DST corpus (32 seeds x 9 invariants + 5 negative controls + JSONL session replay), and live interactive Tern DST demo (`bun run demo:dst`)
 - fix(tui): fix sibling-wait resolution in `MotokoUIStore.onWakeReceived` (caught by `inv_no_phantom_running_waits`), ignore `"unknown"` `ailangBuilt` in `session_start`, grant `Rand` cap to `supervisor.ail`, and filter informational `models registry:` stderr lines in `normalizeRuntimeWarning`
@@ -44,10 +45,10 @@ Also adds a deterministic UI-DST test suite + live Tern DST demo (`bun run demo:
 Verified on macOS arm64 (`bun 1.4.5`, `ailang v1.1.0`, `tern 0.9.43`) in worktree `../motoko_agent-tern-native-ui`:
 
 - `cd src/tui && bun install --frozen-lockfile` — PASS (94 installs across 100 packages, no changes)
-- `cd src/tui && bun run build` — PASS (`tsc --noEmit` + `bun build`, 455 modules, `dist/index.js` 4.20 MB)
-- `cd src/tui && bun test` (58 suites, excluding the pre-existing `#2034` `it.failing` witness in `src/runtime-process.cancel.test.ts` which now passes on AILANG v1.1.0) — **539 pass, 0 fail** (2,014 `expect()` calls), including:
-  - Tier 1 `store.test.ts`, `tern-status.test.ts`, `tern-syntax.test.ts`
-  - Tier 2 TSP corpus + Tier 3 ANSI terminal `surface.test.tsx`
+- `cd src/tui && bun run build` — PASS (`tsc --noEmit` + `bun build`, 457 modules, `dist/index.js` 4.24 MB)
+- `cd src/tui && bun test` (59 suites, excluding the pre-existing `#2034` `it.failing` witness in `src/runtime-process.cancel.test.ts` which now passes on AILANG v1.1.0) — **546 pass, 0 fail** (2,073 `expect()` calls), including:
+  - Tier 1 `store.test.ts`, `tern-status.test.ts`, `tern-syntax.test.ts`, `context-breakdown.test.ts`
+  - Tier 2 TSP corpus + Tier 3 ANSI terminal `surface.test.tsx` (including `/context` overlay)
   - UI-DST 32-seed fault-injected sweep x 9 invariants + 5 judge negative controls + JSONL replay (`ui-dst.test.ts`)
 - `cd src/tui && bun run test:tern` — **13/13 checks PASS** (headless `tern shot` DOM + rendered PNG assertions: native agent pane, `.sf-chat-reader`, `.sf-main`/`.sf-dock`, `.sf-tool`, `.sf-diff`, `.sf-code`, `.sf-agent`, `.sf-image`, `.sf-tray`/`.sf-tray-card`/`.sf-tray-tape`, `.sf-spindle`/`.sf-shimmer`, `.sf-editor`, no `.sf-rows-mark`)
 - `make tui_context_limit` — **14/14 PASS**
