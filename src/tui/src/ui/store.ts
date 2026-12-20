@@ -138,7 +138,6 @@ export class MotokoUIStore {
   readonly cwd: string;
   readonly branch: Signal<string>;
   readonly ailangVersion: Signal<string>;
-  readonly brainVersion: Signal<string>;
   readonly model: Signal<string>;
   readonly profile: Signal<string>;
   readonly loadedExtensions: Signal<string[]>;
@@ -249,7 +248,6 @@ export class MotokoUIStore {
     this.version = options.version ?? "0.0.0";
     this.branch = signal(deps.branch ?? "");
     this.ailangVersion = signal(options.ailangVersion ?? "unknown");
-    this.brainVersion = signal("");
     this.model = signal(options.model ?? "");
     this.profile = signal(options.profile ?? "default");
     const initExts = options.extensions ?? [];
@@ -1177,7 +1175,6 @@ export class MotokoUIStore {
       this.profile.set(event.config_profile);
     }
     if (event.ailangBuilt && event.ailangBuilt !== "unknown") this.ailangVersion.set(event.ailangBuilt);
-    if (event.brainVersion && event.brainVersion !== "unknown") this.brainVersion.set(event.brainVersion);
     if (Array.isArray(event.loaded_extensions)) {
       this.loadedExtensions.set(event.loaded_extensions);
       this.scratchpadActive.set(hasScratchpadExtension(event.loaded_extensions));

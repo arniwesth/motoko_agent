@@ -828,25 +828,6 @@ async function main(): Promise<void> {
     ? process.env.AILANG_BIN
     : "ailang";
 
-  let brainVersion = "unknown";
-  try {
-    const out = execFileSync(
-      ailangBin,
-      ["run", "--entry", "print_version", "--caps", "IO", "src/core/version.ail"],
-      // env: process.env is REQUIRED — bun's execFileSync does not propagate
-      // runtime-mutated process.env to children, only the snapshot captured at
-      // process start. synthesizeClickStackOtelHeaders() sets
-      // OTEL_EXPORTER_OTLP_HEADERS at runtime, so without this the probe runs
-      // the AILANG trace exporter with no auth header and ClickStack rejects it
-      // with `401 ... missing or empty authorization header` on every launch.
-      { cwd: projectRoot, timeout: 15000, env: process.env },
-    ).toString().trim();
-    const lastLine = out.split(/\r?\n/).pop()?.trim() ?? "";
-    if (lastLine !== "") brainVersion = lastLine;
-  } catch {
-    // Runtime not available (ailang not on PATH, etc.) — banner shows "unknown".
-  }
-
   // Get ailang build datetime and release version from the binary itself.
   let ailangVersion = "unknown";
   let ailangRelease = "";
@@ -877,8 +858,6 @@ async function main(): Promise<void> {
       ailangVersion +
       ") TUI v" +
       pkgVersion +
-      " | Core Runtime v" +
-      brainVersion +
       "\n\n"
     );
   }

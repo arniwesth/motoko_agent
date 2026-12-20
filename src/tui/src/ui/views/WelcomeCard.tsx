@@ -22,7 +22,6 @@ export function WelcomeCard({ store }: WelcomeCardProps): JSXNode {
             { k: "Profile", v: store.profile() },
             { k: "AILANG", v: store.ailangVersion() },
           ];
-          if (store.brainVersion()) items.push({ k: "Core", v: `v${store.brainVersion()}` });
           if (store.branch()) items.push({ k: "Branch", v: store.branch() });
           if (exts.length > 0) items.push({ k: "Extensions", v: exts.join(", ") });
           return items;
