@@ -261,6 +261,7 @@ export function normalizeRuntimeWarning(line: string): string | null {
 
   if (message.includes("stdlib version mismatch:")) return null;
   if (message.includes("cache_hint_ignored_")) return null;
+  if (message.startsWith("models registry:")) return null;
 
   return message.length > 0 ? message : null;
 }
@@ -1053,7 +1054,7 @@ export class RuntimeProcess {
       [
         "run",
         "--caps",
-        "Net,AI,SharedMem,IO,Env,Clock,FS,Process,Stream,Trace",
+        "Net,AI,SharedMem,IO,Env,Clock,FS,Process,Stream,Trace,Rand",
         "--ai",
         aiModelArg,
         "--entry",

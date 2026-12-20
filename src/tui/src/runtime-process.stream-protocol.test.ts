@@ -71,5 +71,6 @@ describe("normalizeRuntimeWarning", () => {
   it("drops expected local runtime informational noise", () => {
     expect(normalizeRuntimeWarning("Warning: stdlib version mismatch: expected dev, found v0.25.0 at /tmp/std")).toBeNull();
     expect(normalizeRuntimeWarning("[ai] cache_hint_ignored_openai_auto_cache: provider observed Request.CacheBreakpoints")).toBeNull();
+    expect(normalizeRuntimeWarning("models registry: source=embedded version=1120503a126f91ea")).toBeNull();
   });
 });
