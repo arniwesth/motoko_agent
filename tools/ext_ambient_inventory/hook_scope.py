@@ -1909,24 +1909,19 @@ def self_test(repo: Path, c3, producer, builtins: dict[str, str],
     # THE FIXTURES' OWN CACHE PRECONDITION, ESTABLISHED RATHER THAN ASSUMED --
     # the parent's discipline (`provision`), applied to this suite.  `_hook_scope`
     # provisions the eighteen extension roots, whose closures never import
-    # `std/clock`; `control_interpolated_call` does.  On a warm checkout its
-    # `iface.json` is there from some earlier compile under `src/` or
-    # `scripts/`; in a fresh clone it is not, and the fixture reads
-    # `no-cached-interface` -- a cold-cache answer that is not the fixture's,
-    # and that scored this suite red-by-construction in P0.3's mutgate clone.
-    # So every fixture is compiled here, into the fixture directory's own
-    # repo-local cache, and the producer loads that directory too.  `load` is
-    # additive and compares copies, so a warm tree gains nothing and loses
-    # nothing.  The compile's own verdict is not asserted: these fixtures are
+    # `std/clock`; `control_interpolated_call` does.  Without its interface the
+    # fixture reads `no-cached-interface` -- a cold-cache answer that is not the
+    # fixture's, and that scored this suite red-by-construction in P0.3's
+    # mutgate clone.  So every fixture is compiled here, into the run's cache,
+    # and the producer loads that again.  `load` is additive and compares
+    # copies.  The compile's own verdict is not asserted: these fixtures are
     # shape probes, several deliberately unresolvable, and a rejection at check
     # still writes the std rows this suite needs.
     env = dict(os.environ, AILANG_RELAX_MODULES="1")
     for name in present:
         subprocess.run(["ailang", "check", str((fx / f"{name}.ail").relative_to(repo))],
                        capture_output=True, text=True, cwd=repo, env=env)
-    # the fixture directory's own cache, or the DST lane when `make` set one
-    # (`AILANG_CACHE_DIR`): wherever those compiles just wrote
-    producer.load([fx] + c3.cache_roots(repo))
+    producer.load(c3.cache_roots())
 
     got_verdicts: dict[str, str] = {}
     for name in present:

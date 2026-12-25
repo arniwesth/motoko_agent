@@ -671,11 +671,8 @@ DST_PARALLEL_TARGETS := $(filter-out $(DST_TIMED_TARGETS),$(DST_TARGETS))
 # Three targets are deliberately NOT given a lane.
 #
 #   ext_ambient_inventory{,_selftest} READ the compile cache rather than merely
-#   writing it: tools/ext_ambient_inventory/derive.py walks src/, packages/ and
-#   scripts/ for */cache/compile/modules/std__*/iface.json. Redirecting the
-#   cache out of those trees leaves it nothing to read -- it fails loudly rather
-#   than passing vacuously, but it fails. Its own fifteen `ailang check` calls
-#   already write to per-extension directories, so it contends little anyway.
+#   writing it: tools/ext_ambient_inventory/derive.py makes its own temporary
+#   cache for each run, so a lane would not be used.
 #
 #   test_coverage runs its OWN per-worker lanes inside derive.py (see
 #   TEST_COVERAGE_JOBS below) and must not also be pinned to one outer lane.
@@ -3796,8 +3793,8 @@ eval_matrix:
 # CACHE PRECONDITION -- stated here, where the target lives, and not only in
 # derive.py's docstring:
 #
-#   The producer is the compiler's own cached per-symbol interface data,
-#   .ailang/cache/compile/modules/std__*/iface.json (schema ailang.iface/v1).
+#   The producer is the compiler's own cached per-symbol interface data
+#   (schema ailang.iface/*), in a temporary cache that the tool makes and fills.
 #   Every std module an extension's closure imports must have one.
 #
 #   The tool ESTABLISHES that itself, before deriving, by running

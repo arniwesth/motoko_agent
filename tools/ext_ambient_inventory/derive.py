@@ -33,8 +33,8 @@ here.  What each costs in this file:
 
 THE PRODUCER, AND WHY IT IS NOT THE CHEAP ONE
 ---------------------------------------------
-Per-symbol effect data comes from the compiler's own cached interfaces,
-`.ailang/cache/compile/modules/std__*/iface.json`, schema `ailang.iface/v1`.
+Per-symbol effect data comes from the compiler's own cached interfaces: the
+JSON documents with an `ailang.iface/*` schema in its compile cache.
 The two candidates WI-D10 named are both wrong for this job:
 
   * the per-declaration textual parse FAILS OPEN on 44 of 465 stdlib symbols --
@@ -61,8 +61,8 @@ exactly the defect WI-D11 bounded for classifier 1, whose selftest returned
 `agree=0`, `agree=1` and `agree=45` on the same tree in one day.  This tool does
 not inherit it, because unlike classifier 1's it can BUILD its own precondition:
 
-    PRECONDITION: every extension root has a repo-local compile cache holding an
-    `iface.json` for each `std/*` module its closure imports.
+    PRECONDITION: the compile cache holds an interface for each `std/*` module
+    that an extension's closure imports.
     ESTABLISHED BY: this tool, which runs `AILANG_RELAX_MODULES=1 ailang check
     <package>/register.ail` per extension before deriving (`--no-provision`
     suppresses it, for measuring what a cold tree would have answered).
@@ -72,6 +72,11 @@ stdlib-adjacent cache emptied, the derivation is 0 of 15 CLEAN with every symbol
 UNRESOLVED -- it fails closed rather than reading empty as innocent.  After the
 tool's own provisioning from that same cold tree it is 4 of 15 with resolution
 21/21, byte-identical to the warm answer.
+
+The cache is this run's own: `main` points `AILANG_CACHE_DIR` at a new temporary
+directory.  So the answer does not depend on earlier compiles, on another AILANG
+version, or on where AILANG keeps its cache.  Up to v1.6.2 that was a directory
+in the project; later versions keep one cache per user, with another layout.
 
 A green run here means "every extension resolved, and these were clean".  It can
 never mean "all clean" by resolving nothing: RESOLUTION is printed as a fraction
@@ -89,6 +94,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # classifier 2 is the host: same matcher, same fail-closed discipline, ambient
@@ -125,7 +131,7 @@ SHAPES = {
                     "to a symbol, so it is not symbol-granular",
     "bare-module": "a module import with no symbol list -- the same loss of granularity, "
                    "reached by computed/unqualified access instead of an alias",
-    "no-cached-interface": "the producer has no `iface.json` for this module, so no "
+    "no-cached-interface": "the producer has no interface for this module, so no "
                            "per-symbol effect data exists.  This is the CACHE PRECONDITION "
                            "failing, and it is a rejection, not an absence of findings",
     "symbol-not-in-interface": "the symbol is imported but the module's interface exports "
@@ -205,35 +211,26 @@ def installable_extensions(repo: Path) -> dict[str, Path]:
 
 
 # --------------------------------------------------------------------------
-# the producer -- cached `ailang.iface/v1` interfaces
+# the producer -- cached `ailang.iface/*` interfaces
 # --------------------------------------------------------------------------
 
-def cache_roots(repo: Path) -> list[Path]:
-    """Where the producer reads compile caches: the three source trees, plus
-    the DST lane when `make` has redirected AILANG's cache into one.
-
-    The Makefile excludes `ext_ambient_inventory{,_selftest}` from
-    `DST_LANE_TARGETS` because this tool READS the cache it provisions and a
-    lane would leave it nothing to read.  `ext_hook_scope_selftest` was never
-    excluded, and P0.3 (031) measured the consequence in a fresh clone: the
-    provisioning `ailang check`s write into `.ailang/lane/ext_hook_scope_selftest/`,
-    the walk over `src/`, `packages/` and `scripts/` finds nothing, and every
-    std import is `no-cached-interface` -- red before any mutation, and a
-    warm checkout hides it.  Reading the lane too is the precondition
-    ESTABLISHED rather than assumed; on an unlaned run it adds nothing.
-    """
-    roots = [repo / "src", repo / "packages", repo / "scripts"]
+def cache_roots() -> list[Path]:
+    """Where the producer reads: this run's private cache (see `main`)."""
     lane = os.environ.get("AILANG_CACHE_DIR")
-    if lane:
-        roots.append(Path(lane))
-    return roots
+    return [Path(lane)] if lane else []
+
+
+PRODUCER = "ailang.iface (the compiler's cached interfaces)"
 
 
 class Producer:
-    """Per-symbol effect data from `.ailang/cache/compile/modules/std__*/iface.json`.
+    """Per-symbol effect data from the `ailang.iface/*` documents in a compile cache.
 
-    A repo-local cache is written per source directory, so the same `std/*`
-    module appears many times over.  The copies are NOT byte-identical -- type
+    An interface is recognised by its content, never by its path: the layout of
+    the cache is AILANG's own and changes between versions.
+
+    The same `std/*` module can appear many times over.  The copies are NOT
+    byte-identical -- type
     variables are renumbered per compilation, so digests differ -- and picking
     whichever the directory walk reached first would make this tool's answer a
     function of walk order.  Every copy is therefore read and its per-symbol
@@ -252,25 +249,15 @@ class Producer:
     def load(self, roots: list[Path]) -> None:
         seen: dict[str, dict[str, set[str]]] = {}
         for root in roots:
-            for dirpath, dirnames, filenames in os.walk(root):
-                if "node_modules" in dirpath:
-                    continue
-                if "iface.json" not in filenames:
-                    continue
-                # `<dir>/.ailang/cache/compile/modules/` is the per-directory
-                # cache; `.ailang/lane/<target>/compile/modules/` is a DST lane
-                # (Makefile `DST_LANE_TARGETS`, `AILANG_CACHE_DIR`), the same
-                # layout minus the `cache` segment.  Both are compile caches.
-                if "/compile/modules/" not in dirpath.replace(os.sep, "/"):
-                    continue
-                if not Path(dirpath).name.startswith("std__"):
-                    continue
+            for path in sorted(root.rglob("*.json")):
                 try:
-                    d = json.loads((Path(dirpath) / "iface.json").read_text())
+                    d = json.loads(path.read_text())
                 except (OSError, ValueError):
                     continue
-                mod = d.get("module")
-                if not mod:
+                if not isinstance(d, dict) or not str(d.get("schema", "")).startswith("ailang.iface/"):
+                    continue
+                mod = d.get("module") or ""
+                if not mod.startswith("std/"):
                     continue
                 self.schemas.add(d.get("schema", "<none>"))
                 self.mods.setdefault(mod, d)
@@ -651,8 +638,7 @@ def provision(exts: dict[str, Path], repo: Path) -> list[str]:
     producer needs the stdlib-adjacent cache at `~/.local/share/ailang/std/.ailang/`,
     which WI-D11 proved no repository operation rebuilds -- so its coverage moved
     from 45 to 1 to 45 on an unchanged tree, and nothing in the tool said so.
-    This producer's cache is repo-local and the project's own compilation writes
-    it, so the precondition is not merely stated, it is ESTABLISHED here and then
+    This producer's cache is written by the compiles below, so the precondition is not merely stated, it is ESTABLISHED here and then
     reported as a fraction.
 
     `AILANG_RELAX_MODULES=1` is required because this repo's package layout trips
@@ -682,7 +668,7 @@ def derive(repo: Path, do_provision: bool) -> dict:
     provision_failures = provision(exts, repo) if do_provision else []
 
     producer = Producer()
-    producer.load(cache_roots(repo))
+    producer.load(cache_roots())
 
     stdlib = Path(os.environ.get(STDLIB_ENV) or DEFAULT_STDLIB)
     builtins = builtin_effects(stdlib, producer) if stdlib.is_dir() else {}
@@ -742,7 +728,7 @@ def derive(repo: Path, do_provision: bool) -> dict:
             "ext_ports_calls": calls,
             "ext_ports_projections": projections,
             "unresolved_receivers": unres_recv,
-            "producer": "ailang.iface/v1 (.ailang/cache/compile/modules/std__*/iface.json)",
+            "producer": PRODUCER,
             "producer_revision": {m: producer.revision(m) for m in sorted(
                 {mp for p in mods for mp, _s, _f in
                  imports_of(c2.strip_noise(p.read_text(errors="replace")))
@@ -755,7 +741,7 @@ def derive(repo: Path, do_provision: bool) -> dict:
     return {
         "source_revision": out.strip() if rc == 0 else None,
         "compiler": (av.strip().splitlines() or ["<unknown>"])[0] if rcv == 0 else "<unknown>",
-        "producer": "ailang.iface/v1",
+        "producer": PRODUCER,
         "producer_schemas": sorted(producer.schemas),
         "provision_failures": provision_failures,
         "producer_disagreements": producer.disagreements,
@@ -774,8 +760,7 @@ def emit(res: dict) -> int:
 
     print(f"source revision    {res['source_revision']}")
     print(f"compiler           {res['compiler']}")
-    print(f"producer           {res['producer']} "
-          f"(.ailang/cache/compile/modules/std__*/iface.json)")
+    print(f"producer           {res['producer']}")
     print(f"schemas seen       {', '.join(res['producer_schemas']) or '-'}")
     print()
     print("CACHE PRECONDITION -- every extension root compiled, so every std module its")
@@ -868,8 +853,9 @@ def self_test(repo: Path) -> int:
     expected = json.loads((fixtures / "expected.json").read_text())
     fails: list[str] = []
 
+    provision(installable_extensions(repo), repo)       # its failures are reported by `derive` below
     producer = Producer()
-    producer.load(cache_roots(repo))
+    producer.load(cache_roots())
     stdlib = Path(os.environ.get(STDLIB_ENV) or DEFAULT_STDLIB)
     builtins = builtin_effects(stdlib, producer) if stdlib.is_dir() else {}
 
@@ -1000,7 +986,7 @@ def _hook_scope(repo: Path, do_provision: bool, selftest: bool = False) -> int:
         return 1
 
     producer = Producer()
-    producer.load(cache_roots(repo))
+    producer.load(cache_roots())
     stdlib = Path(os.environ.get(STDLIB_ENV) or DEFAULT_STDLIB)
     builtins = builtin_effects(stdlib, producer) if stdlib.is_dir() else {}
     abi_types = c2.record_types(c2.strip_noise((repo / c2.ABI_TYPES).read_text()))
@@ -1028,8 +1014,8 @@ def main() -> int:
     ap.add_argument("--repo", default=".", help="repository root")
     ap.add_argument("--json", action="store_true", help="emit the inventory as JSON")
     ap.add_argument("--no-provision", action="store_true",
-                    help="do not establish the cache precondition; report what the "
-                         "producer can reach as found (used to measure a cold tree)")
+                    help="do not establish the cache precondition: measure what an empty "
+                         "cache would have answered")
     ap.add_argument("--self-test", action="store_true", help="run the fixture suite")
     ap.add_argument("--hook-scope-selftest", action="store_true",
                     help="run the hook-scope fixture suite and pin BOTH yields")
@@ -1050,6 +1036,12 @@ def main() -> int:
               "failures are hidden. Run from the checkout.", file=sys.stderr)
         return 2
 
+    with tempfile.TemporaryDirectory(prefix="ext-ambient-cache-") as cache:
+        os.environ["AILANG_CACHE_DIR"] = os.path.realpath(cache)
+        return run(args, repo)
+
+
+def run(args: argparse.Namespace, repo: Path) -> int:
     if args.self_test:
         return self_test(repo)
 
