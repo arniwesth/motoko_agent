@@ -1,0 +1,792 @@
+module chess/engine
+-- AILANG chess engine.
+--
+-- Board: mailbox 0xA0. Rank r (0 = rank 1) and file f (0 = file a) live at
+-- index 10*r + f + 11, so the playfield spans 11..88 and every off-board
+-- step lands on a sentinel row (index % 10 == 9 or index < 11 or > 88).
+-- Piece codes: 0 empty, else color*16 + type; color 1 = white, 2 = black;
+-- type 1..6 = P N B R Q K.
+--
+-- Features: full legal move generation (castling, en passant, promotion),
+-- FEN input/output, UCI protocol, material evaluation, alpha-beta negamax
+-- with capture-only quiescence and MVV/LVA move ordering, plus perft.
+
+import std/string (length as strLength, stringToInt, chars, charCode, charAt, split, contains, words)
+import std/list (sortBy, length, map)
+import std/array (make, set, get, getOpt, Array)
+import std/option (Option, Some, None)
+
+func charAtOpt(s : string, i : int) -> Option[string] {
+  let cs = chars(s)
+  if i < 0 || i >= length(cs) then None
+  else Some(nthStr(cs, i))
+}
+
+
+type Pos = {
+  board: Array[int],
+  side: int,             -- 1 = white to move, 2 = black
+  castle: int,           -- 1 K, 2 Q, 4 k, 8 q
+  ep: int,               -- en-passant target square or 0
+  ply: int               -- halfmoves since last capture/promotion
+}
+
+type Mv = { f: int, t: int, pr: int, fl: int }
+-- fl bits: 1 = ep capture, 2 = castle, 8 = double push, 32 = capture, 16 = promotion
+
+type Res = { score: int, move: Mv }
+
+let offN = [-21, -19, -12, -8, 8, 12, 19, 21]
+let offB = [-11, -9, 9, 11]
+let offR = [-1, 1, -10, 10]
+let offQ = [-11, -9, 9, 11, -1, 1, -10, 10]
+let offK = [-11, -9, -1, 1, 9, 11, -10, 10]
+
+let pieceVal = [0, 100, 320, 330, 500, 900, 20000]
+
+-- special squares under 10*r + f + 11
+let wkSq = 15             -- e1
+let wkrSq = 11            -- a1
+let whrSq = 18            -- h1
+let bkSq = 85             -- e8
+let bkrSq = 81            -- a8
+let bhrSq = 88            -- h8
+
+let startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+-- ---------------------------------------------------------------- helpers
+
+func typeOf(pc: int) -> int { pc % 16 }
+
+func colorOf(pc: int) -> int { pc / 16 }
+
+func onBoard(sq: int) -> bool {
+  sq >= 11 && sq <= 88 && sq % 10 != 0 && sq % 10 != 9
+}
+
+func pieceAt(b: Array[int], sq: int) -> int {
+  if not onBoard(sq) then 0
+  else {
+    match getOpt(b, sq) {
+      Some(v) => v
+      None => 0
+    }
+  }
+}
+
+func abs(x: int) -> int { if x < 0 then -x else x }
+
+func caseInt(s: string) -> int {
+  match stringToInt(s) {
+    Some(n) => n
+    None => 0
+  }
+}
+
+func strLen(s: string) -> int { strLength(s) }
+
+func nthStr(xs: [string], i: int) -> string {
+  match xs {
+    [] => ""
+    x :: rest => if i == 0 then x else nthStr(rest, i - 1)
+  }
+}
+
+func nthVal(xs: [int], i: int) -> int {
+  match xs {
+    [] => 0
+    x :: rest => if i == 0 then x else nthVal(rest, i - 1)
+  }
+}
+
+-- ---------------------------------------------------------------- FEN
+
+func pieceFromCh(ch: string) -> int {
+  match ch {
+    "P" => 17
+    "N" => 18
+    "B" => 19
+    "R" => 20
+    "Q" => 21
+    "K" => 22
+    "p" => 33
+    "n" => 34
+    "b" => 35
+    "r" => 36
+    "q" => 37
+    "k" => 38
+    _ => 0
+  }
+}
+
+func chFromPiece(pc: int) -> string {
+  match pc {
+    0 => "."
+    17 => "P"
+    18 => "N"
+    19 => "B"
+    20 => "R"
+    21 => "Q"
+    22 => "K"
+    33 => "p"
+    34 => "n"
+    35 => "b"
+    36 => "r"
+    37 => "q"
+    _ => "k"
+  }
+}
+
+export func fromFen(fen: string) -> Pos {
+  let f = split(fen, " ")
+  let rows = split(nthStr(f, 0), "/")
+  let board = make(120, 0)
+  let placed = placeRows(rows, board, 7)
+  let side = if nthStr(f, 1) == "w" then 1 else 2
+  let castle = castleMask(nthStr(f, 2))
+  let ep = parseEp(nthStr(f, 3))
+  let res = { board: placed, side: side, castle: castle, ep: ep, ply: caseInt(nthStr(f, 4)) }
+  res
+}
+
+func placeRows(rows: [string], board: Array[int], rank: int) -> Array[int] {
+  match rows {
+    [] => board
+    r :: rest => {
+      let placed = placeRow(r, board, rank)
+      if rank == 0 then placed else placeRows(rest, placed, rank - 1)
+    }
+  }
+}
+
+func placeRow(row: string, board: Array[int], rank: int) -> Array[int] {
+  placeAt(chars(row), board, rank, 0)
+}
+
+func placeAt(cs: [string], board: Array[int], rank: int, file: int) -> Array[int] {
+  match cs {
+    [] => board
+    c :: rest => {
+      if isDigit(c) then {
+        let n = charCode(c) - 48
+        if n >= 1 && n <= 8 then placeAt(rest, board, rank, file + n)
+        else placeAt(rest, board, rank, file)
+      } else {
+        let sq = 10 * rank + file + 11
+        let nb = set(board, sq, pieceFromCh(c))
+        placeAt(rest, nb, rank, file + 1)
+      }
+    }
+  }
+}
+
+func isDigit(c: string) -> bool {
+  let n = charCode(c)
+  n >= 48 && n <= 57
+}
+
+func castleMask(s: string) -> int {
+  let m1 = if contains(s, "K") then 1 else 0
+  let m2 = if contains(s, "Q") then 2 else 0
+  let m3 = if contains(s, "k") then 4 else 0
+  let m4 = if contains(s, "q") then 8 else 0
+  m1 + m2 + m3 + m4
+}
+
+func parseEp(s: string) -> int {
+  match charAtOpt(s, 0) {
+    None => 0
+    Some(ch0) => {
+      match charAtOpt(s, 1) {
+        None => 0
+        Some(ch1) => {
+          let file = charCode(ch0) - 97
+          let rank = caseInt(ch1) - 1
+          if file < 0 || file > 7 || rank < 0 || rank > 7 then 0
+          else 10 * rank + file + 11
+        }
+      }
+    }
+  }
+}
+
+export func squareName(sq: int) -> string {
+  let file = sq % 10 - 1
+  let rank = (sq - file - 11) / 10
+  "${fileChar(file)}${show(rank + 1)}"
+}
+
+func fileChar(file: int) -> string {
+  match file {
+    0 => "a"
+    1 => "b"
+    2 => "c"
+    3 => "d"
+    4 => "e"
+    5 => "f"
+    6 => "g"
+    7 => "h"
+    _ => "?"
+  }
+}
+
+export func toFen(p: Pos) -> string {
+  let rows = joinRows("/", rankStringsTop(p.board, 7))
+  let side = if p.side == 1 then "w" else "b"
+  let ep = if p.ep > 0 then squareName(p.ep) else "-"
+  "${rows} ${side} ${castleString(p.castle)} ${ep} ${show(p.ply)} ${show(p.ply / 2 + 1)}"
+}
+
+func rankStringsTop(b: Array[int], rank: int) -> [string] {
+  if rank < 0 then []
+  else rowChars(b, rank, 0) :: rankStringsTop(b, rank - 1)
+}
+
+func rowChars(b: Array[int], rank: int, file: int) -> string {
+  if file == 8 then ""
+  else {
+    let pc = pieceAt(b, 10 * rank + file + 11)
+    if pc == 0 then "${emptyStr(b, rank, file)}${rowChars(b, rank, file + gapOf(b, rank, file))}"
+    else "${chFromPiece(pc)}${rowChars(b, rank, file + 1)}"
+  }
+}
+
+-- renders the run of empty squares starting at (rank, file) as one FEN digit
+func emptyStr(b: Array[int], rank: int, file: int) -> string {
+  let n = emptyRun(b, rank, file, 0)
+  if n >= 10 then "9" else singleDigit(n)
+}
+
+-- length of the run of empty squares starting at (rank, file), in squares
+func emptyRun(b: Array[int], rank: int, file: int, count: int) -> int {
+  if file == 8 || pieceAt(b, 10 * rank + file + 11) != 0 then count
+  else emptyRun(b, rank, file + 1, count + 1)
+}
+
+func gapOf(b: Array[int], rank: int, file: int) -> int {
+  emptyRun(b, rank, file, 0)
+}
+
+func singleDigit(n: int) -> string {
+  match n {
+    0 => "0"
+    1 => "1"
+    2 => "2"
+    3 => "3"
+    4 => "4"
+    5 => "5"
+    6 => "6"
+    7 => "7"
+    8 => "8"
+    _ => "9"
+  }
+}
+
+func castleString(m: int) -> string {
+  let a = if m % 2 == 1 then "K" else ""
+  let b = if m % 4 >= 2 then "Q" else ""
+  let c = if m % 8 >= 4 then "k" else ""
+  let d = if m % 16 >= 8 then "q" else ""
+  let s = "${a}${b}${c}${d}"
+  if s == "" then "-" else s
+}
+
+func joinRows(sep: string, xs: [string]) -> string {
+  match xs {
+    [] => ""
+    x :: rest => foldSep(sep, x, rest)
+  }
+}
+
+func foldSep(sep: string, x: string, rest: [string]) -> string {
+  match rest {
+    [] => x
+    y :: more => "${x}${sep}${foldSep(sep, y, more)}"
+  }
+}
+
+-- ------------------------------------------------------------ move gen
+
+func genMoves(p: Pos, capsOnly: bool) -> [Mv] {
+  genAll(p.board, p.side, p.castle, p.ep, 11, capsOnly, [])
+}
+
+func genAll(b: Array[int], side: int, castle: int, ep: int, sq: int, caps: bool, acc: [Mv]) -> [Mv] {
+  if sq > 88 then acc
+  else {
+    let pc = pieceAt(b, sq)
+    if colorOf(pc) != side then genAll(b, side, castle, ep, sq + 1, caps, acc)
+    else {
+      let ms = pieceMoves(b, side, sq, pc, castle, ep, caps)
+      genAll(b, side, castle, ep, sq + 1, caps, acc ++ ms)
+    }
+  }
+}
+
+func pieceMoves(b: Array[int], side: int, sq: int, pc: int, castle: int, ep: int, caps: bool) -> [Mv] {
+  let t = typeOf(pc)
+  if t == 1 then pawnMoves(b, side, sq, ep, caps)
+  else if t == 2 then walkOff(b, side, sq, offN, caps, [])
+  else if t == 3 then slideMoves(b, side, sq, offB, caps)
+  else if t == 4 then slideMoves(b, side, sq, offR, caps)
+  else if t == 5 then slideMoves(b, side, sq, offQ, caps)
+  else kingMoves(b, side, sq, castle, caps)
+}
+
+func pushMove(f: int, t: int, fl: int) -> Mv {
+  { f: f, t: t, pr: 0, fl: fl }
+}
+
+func promoMoves(f: int, t: int) -> [Mv] {
+  [{ f: f, t: t, pr: 5, fl: 16 }, { f: f, t: t, pr: 4, fl: 16 },
+   { f: f, t: t, pr: 3, fl: 16 }, { f: f, t: t, pr: 2, fl: 16 }]
+}
+
+func pawnMoves(b: Array[int], side: int, sq: int, ep: int, caps: bool) -> [Mv] {
+  let dir = if side == 1 then 10 else -10
+  let startRank = if side == 1 then 1 else 6
+  let promoRank = if side == 1 then 7 else 0
+  let rank = sq / 10 - 1
+  let one = sq + dir
+  let base =
+    if not caps && onBoard(one) && pieceAt(b, one) == 0 then {
+      if one / 10 - 1 == promoRank then promoMoves(sq, one) else [pushMove(sq, one, 0)]
+    } else []
+  let withDouble =
+    if not caps && rank == startRank && onBoard(one) && pieceAt(b, one) == 0 &&
+       onBoard(one + dir) && pieceAt(b, one + dir) == 0 then
+      base ++ [pushMove(sq, one + dir, 8)]
+    else base
+  addPawnCaptures(b, side, sq, one, ep, withDouble)
+}
+
+func addPawnCaptures(b: Array[int], side: int, sq: int, to: int, ep: int, acc: [Mv]) -> [Mv] {
+  let dir = if side == 1 then 10 else -10
+  let sf = sq % 10
+  let promoRank = if side == 1 then 7 else 0
+  let right = sq + dir + 1
+  let left = sq + dir - 1
+  let res1 =
+    if onBoard(right) && right % 10 == sf + 1 &&
+       pieceAt(b, right) != 0 && colorOf(pieceAt(b, right)) != side then
+      pawnCapture(b, sq, right, promoRank, acc)
+    else acc
+  let res2 =
+    if onBoard(left) && left % 10 == sf - 1 &&
+       pieceAt(b, left) != 0 && colorOf(pieceAt(b, left)) != side then
+      pawnCapture(b, sq, left, promoRank, res1)
+    else res1
+  let epR = sq + dir + 1
+  let epL = sq + dir - 1
+  let epHit =
+    if ep > 0 && ep == epR && epR % 10 == sf + 1 then true
+    else if ep > 0 && ep == epL && epL % 10 == sf - 1 then true
+    else false
+  if epHit then res2 ++ [pushMove(sq, ep, 1)] else res2
+}
+
+func pawnCapture(b: Array[int], f: int, t: int, promoRank: int, acc: [Mv]) -> [Mv] {
+  if t / 10 - 1 == promoRank then acc ++ promoMoves(f, t)
+  else acc ++ [pushMove(f, t, 32)]
+}
+
+func walkOff(b: Array[int], side: int, sq: int, offs: [int], caps: bool, acc: [Mv]) -> [Mv] {
+  match offs {
+    [] => acc
+    o :: rest => {
+      let t = sq + o
+      let acc2 =
+        if not onBoard(t) then acc
+        else {
+          let tgt = pieceAt(b, t)
+          if tgt != 0 && colorOf(tgt) != side then acc ++ [pushMove(sq, t, 32)]
+          else if tgt == 0 && not caps then acc ++ [pushMove(sq, t, 0)]
+          else acc
+        }
+      walkOff(b, side, sq, rest, caps, acc2)
+    }
+  }
+}
+
+func slideMoves(b: Array[int], side: int, sq: int, offs: [int], caps: bool) -> [Mv] {
+  match offs {
+    [] => []
+    o :: rest => slideRay(b, side, sq, o, sq, caps) ++ slideMoves(b, side, sq, rest, caps)
+  }
+}
+
+func slideRay(b: Array[int], side: int, sq: int, o: int, f: int, caps: bool) -> [Mv] {
+  let t = sq + o
+  if not onBoard(t) then []
+  else {
+    let tgt = pieceAt(b, t)
+    if tgt != 0 then {
+      if colorOf(tgt) != side then [pushMove(f, t, 32)] else []
+    } else if caps then []
+    else [pushMove(f, t, 0)] ++ slideRay(b, side, t, o, f, caps)
+  }
+}
+
+func kingMoves(b: Array[int], side: int, sq: int, castle: int, caps: bool) -> [Mv] {
+  let base = walkOff(b, side, sq, offK, caps, [])
+  if caps then base else addCastles(b, side, sq, castle, base)
+}
+
+func addCastles(b: Array[int], side: int, sq: int, castle: int, acc: [Mv]) -> [Mv] {
+  if side == 1 then {
+    -- white: e1 = 15; kingside g1 = 17 (f1 16, g1 17 empty); queenside c1 = 13 (b1 12, c1 13, d1 14)
+    let a =
+      if castle % 2 == 1 && sq == wkSq && pieceAt(b, 16) == 0 && pieceAt(b, 17) == 0 &&
+         not attacked(b, 2, wkSq) && not attacked(b, 2, 16) && not attacked(b, 2, 17) then
+        acc ++ [pushMove(sq, 17, 2)]
+      else acc
+    if castle % 4 >= 2 && sq == wkSq && pieceAt(b, 12) == 0 && pieceAt(b, 13) == 0 && pieceAt(b, 14) == 0 &&
+       not attacked(b, 2, wkSq) && not attacked(b, 2, 14) && not attacked(b, 2, 13) then
+      a ++ [pushMove(sq, 13, 2)]
+    else a
+  } else {
+    -- black: e8 = 85; kingside g8 = 87 (f8 86, g8 87); queenside c8 = 83 (b8 82, c8 83, d8 84)
+    let a =
+      if castle % 8 >= 4 && sq == bkSq && pieceAt(b, 86) == 0 && pieceAt(b, 87) == 0 &&
+         not attacked(b, 1, bkSq) && not attacked(b, 1, 86) && not attacked(b, 1, 87) then
+        acc ++ [pushMove(sq, 87, 2)]
+      else acc
+    if castle % 16 >= 8 && sq == bkSq && pieceAt(b, 82) == 0 && pieceAt(b, 83) == 0 && pieceAt(b, 84) == 0 &&
+       not attacked(b, 1, bkSq) && not attacked(b, 1, 84) && not attacked(b, 1, 83) then
+      a ++ [pushMove(sq, 83, 2)]
+    else a
+  }
+}
+
+-- ---------------------------------------------------------------- make
+
+func apply(p: Pos, m: Mv) -> Pos {
+  let b0 = p.board
+  let pc = pieceAt(b0, m.f)
+  let b1 = set(b0, m.f, 0)
+  let epVictim = m.fl == 1
+  let b2 =
+    if epVictim then set(b1, if p.side == 1 then m.t - 10 else m.t + 10, 0)
+    else b1
+  let landed = if m.pr > 0 then p.side * 16 + m.pr else pc
+  let b3 = set(b2, m.t, landed)
+  let b4 =
+    if m.fl == 2 then {
+      if p.side == 1 then {
+        if m.t == 17 then set(set(b3, 18, 0), 16, 20) else set(set(b3, 11, 0), 14, 20)
+      } else {
+        if m.t == 87 then set(set(b3, 88, 0), 86, 36) else set(set(b3, 81, 0), 84, 36)
+      }
+    } else b3
+  let c5 = castleAfter(p.castle, m.f, m.t)
+  let ep = if m.fl == 8 then (m.f + m.t) / 2 else 0
+  let ply = if pieceAt(b0, m.t) != 0 || epVictim || m.pr > 0 || m.fl == 2 then 0 else p.ply + 1
+  let res = { board: b4, side: 3 - p.side, castle: c5, ep: ep, ply: ply }
+  res
+}
+
+func castleAfter(c: int, f: int, t: int) -> int {
+  let c1 =
+    if f == wkSq || t == wkSq || f == whrSq || t == whrSq then clearBit(c, 1) else c
+  let c2 =
+    if f == wkSq || t == wkSq || f == wkrSq || t == wkrSq then clearBit(c1, 2) else c1
+  let c3 =
+    if f == bkSq || t == bkSq || f == bhrSq || t == bhrSq then clearBit(c2, 4) else c2
+  if f == bkSq || t == bkSq || f == bkrSq || t == bkrSq then clearBit(c3, 8) else c3
+}
+
+func clearBit(c: int, bit: int) -> int {
+  if c >= bit && c % (bit + bit) >= bit then c - bit else c
+}
+
+-- ---------------------------------------------------------------- attack
+
+func findKing(b: Array[int], side: int) -> int {
+  let target = side * 16 + 6
+  scanKing(b, 11, target)
+}
+
+func scanKing(b: Array[int], sq: int, target: int) -> int {
+  if sq > 88 then -1
+  else if pieceAt(b, sq) == target then sq
+  else scanKing(b, sq + 1, target)
+}
+
+func attacked(b: Array[int], bySide: int, sq: int) -> bool {
+  pawnAttacks(b, bySide, sq) || jumpAttack(b, bySide, sq, offN, 2) ||
+    jumpAttack(b, bySide, sq, offK, 6) ||
+    rayAttack(b, bySide, sq, offB, 3) || rayAttack(b, bySide, sq, offB, 5) ||
+    rayAttack(b, bySide, sq, offR, 4) || rayAttack(b, bySide, sq, offR, 5)
+}
+
+func pawnAttacks(b: Array[int], bySide: int, sq: int) -> bool {
+  let dir = if bySide == 1 then 10 else -10
+  let sf = sq % 10
+  let f1 = sq - dir + 1
+  let f2 = sq - dir - 1
+  let want = bySide * 16 + 1
+  let res = (onBoard(f1) && f1 % 10 == sf + 1 && pieceAt(b, f1) == want) ||
+  (onBoard(f2) && f2 % 10 == sf - 1 && pieceAt(b, f2) == want)
+  res
+}
+
+func jumpAttack(b: Array[int], bySide: int, sq: int, offs: [int], t: int) -> bool {
+  match offs {
+    [] => false
+    o :: rest => {
+      let to = sq + o
+      if onBoard(to) && pieceAt(b, to) == bySide * 16 + t then true
+      else jumpAttack(b, bySide, sq, rest, t)
+    }
+  }
+}
+
+func rayAttack(b: Array[int], bySide: int, sq: int, offs: [int], t: int) -> bool {
+  match offs {
+    [] => false
+    o :: rest => rayHits(b, bySide, sq, o, t) || rayAttack(b, bySide, sq, rest, t)
+  }
+}
+
+func rayHits(b: Array[int], bySide: int, sq: int, o: int, t: int) -> bool {
+  rayStep(b, bySide * 16 + t, sq, o)
+}
+
+func rayStep(b: Array[int], want: int, sq: int, o: int) -> bool {
+  let nxt = sq + o
+  if not onBoard(nxt) then false
+  else {
+    let pc = pieceAt(b, nxt)
+    if pc == 0 then rayStep(b, want, nxt, o)
+    else pc == want
+  }
+}
+
+func inCheck(p: Pos) -> bool {
+  let k = findKing(p.board, p.side)
+  if k < 0 then false else attacked(p.board, 3 - p.side, k)
+}
+
+export func legalMoves(p: Pos) -> [Mv] {
+  legalFrom(genMoves(p, false), p)
+}
+
+func legalFrom(ms: [Mv], p: Pos) -> [Mv] {
+  match ms {
+    [] => []
+    m :: rest => {
+      let np = apply(p, m)
+      let ks = findKing(np.board, p.side)
+      let ok = ks >= 0 && not attacked(np.board, 3 - p.side, ks)
+      if ok then m :: legalFrom(rest, p) else legalFrom(rest, p)
+    }
+  }
+}
+
+-- ---------------------------------------------------------------- eval
+
+func evaluate(p: Pos) -> int {
+  let mat = material(p.board)
+  if p.side == 1 then mat else -mat
+}
+
+func material(b: Array[int]) -> int {
+  scanMat(b, 11, 0)
+}
+
+func scanMat(b: Array[int], sq: int, acc: int) -> int {
+  if sq > 88 then acc
+  else {
+    let pc = pieceAt(b, sq)
+    let signed =
+      if pc == 0 then 0
+      else if colorOf(pc) == 1 then nthVal(pieceVal, typeOf(pc))
+      else -nthVal(pieceVal, typeOf(pc))
+    scanMat(b, sq + 1, acc + signed)
+  }
+}
+
+-- ---------------------------------------------------------------- search
+
+func negamax(p: Pos, depth: int, alpha: int, beta: int) -> int {
+  if depth == 0 then quiescence(p, alpha, beta)
+  else {
+    let ms = order(p, legalMoves(p))
+    if length(ms) == 0 then (if inCheck(p) then -1000000 + p.ply else 0)
+    else negamaxLoop(ms, p, depth, alpha, beta)
+  }
+}
+
+func negamaxLoop(ms: [Mv], p: Pos, depth: int, alpha: int, beta: int) -> int {
+  match ms {
+    [] => alpha
+    m :: rest => {
+      let np = apply(p, m)
+      let s = -negamax(np, depth - 1, -beta, -alpha)
+      if s >= beta then beta
+      else if s > alpha then negamaxLoop(rest, p, depth, s, beta)
+      else negamaxLoop(rest, p, depth, alpha, beta)
+    }
+  }
+}
+
+func quiescence(p: Pos, alpha: int, beta: int) -> int {
+  let chk = inCheck(p)
+  if length(legalMoves(p)) == 0 then (if chk then -1000000 + p.ply else 0)
+  else if not chk && evaluate(p) >= beta then evaluate(p)
+  else {
+    let stand = evaluate(p)
+    let ms = if chk then legalMoves(p) else order(p, genMoves(p, true))
+    let alpha2 = if not chk && stand > alpha then stand else alpha
+    quiescLoop(ms, p, alpha2, beta)
+  }
+}
+
+func quiescLoop(ms: [Mv], p: Pos, alpha: int, beta: int) -> int {
+  match ms {
+    [] => alpha
+    m :: rest => {
+      let np = apply(p, m)
+      let s = -quiescence(np, -beta, -alpha)
+      if s >= beta then beta
+      else if s > alpha then quiescLoop(rest, np, s, beta)
+      else quiescLoop(rest, p, alpha, beta)
+    }
+  }
+}
+
+func mvScore(p: Pos, m: Mv) -> int {
+  let b = p.board
+  let isCap = m.fl == 1 || m.fl == 32 || m.fl == 33 || m.fl == 34 || m.fl == 35 || m.fl == 36
+  let victim = if m.fl == 1 then 1 else typeOf(pieceAt(b, m.t))
+  let attacker = typeOf(pieceAt(b, m.f))
+  let cap = if isCap then nthVal(pieceVal, victim) * 10 - nthVal(pieceVal, attacker) else 0
+  let promo = if m.pr > 0 then nthVal(pieceVal, m.pr) else 0
+  cap + promo
+}
+
+func order(p: Pos, ms: [Mv]) -> [Mv] {
+  sortBy(\a b. mvScore(p, b) - mvScore(p, a), ms)
+}
+
+export func bestMove(p: Pos, depth: int) -> Res {
+  let ms = order(p, legalMoves(p))
+  match ms {
+    [] => { score: 0, move: pushMove(0, 0, 0) }
+    m :: rest => searchLoop(ms, p, depth, -1000000, 1000000, { score: -1000001, move: m })
+  }
+}
+
+func searchLoop(ms: [Mv], p: Pos, depth: int, alpha: int, beta: int, best: Res) -> Res {
+  match ms {
+    [] => best
+    m :: rest => {
+      let np = apply(p, m)
+      let s = -negamax(np, depth - 1, -beta, -alpha)
+      let best2 = if s > best.score then { score: s, move: m } else best
+      let alpha2 = if s > alpha then s else alpha
+      searchLoop(rest, p, depth, alpha2, beta, best2)
+    }
+  }
+}
+
+-- ---------------------------------------------------------------- output
+
+// Browser-facing wrapper: FEN + depth -> UCI move string (String only, no IO).
+export func bestMoveString(fen: string, depth: int) -> string {
+  let d = if depth < 1 then 1 else if depth > 4 then 4 else depth
+  moveToString(bestMove(fromFen(fen), d).move)
+}
+
+export func moveToString(m: Mv) -> string {
+  let promo = if m.pr > 0 then promoChar(m.pr) else ""
+  "${squareName(m.f)}${squareName(m.t)}${promo}"
+}
+
+func promoChar(t: int) -> string {
+  if t == 5 then "q" else if t == 4 then "r" else if t == 3 then "b" else "n"
+}
+
+export func parseMove(p: Pos, s: string) -> Option[Mv] {
+  match charAtOpt(s, 0) {
+    None => None
+    Some(ch0) => match charAtOpt(s, 1) {
+      None => None
+      Some(ch1) => match charAtOpt(s, 2) {
+        None => None
+        Some(ch2) => match charAtOpt(s, 3) {
+          None => None
+          Some(ch3) => {
+            let from = sqFromChars(ch0, ch1)
+            let to = sqFromChars(ch2, ch3)
+            let pr = if strLen(s) == 5 then promoType(charAt(s, 4)) else 0
+            matchMatch(from, to, pr, legalMoves(p))
+          }
+        }
+      }
+    }
+  }
+}
+
+func sqFromChars(fch: string, rch: string) -> int {
+  10 * (caseInt(rch) - 1) + (charCode(fch) - 97) + 11
+}
+
+func promoType(ch: string) -> int {
+  if ch == "q" then 5 else if ch == "r" then 4 else if ch == "b" then 3 else 2
+}
+
+func matchMatch(from: int, to: int, pr: int, ms: [Mv]) -> Option[Mv] {
+  match ms {
+    [] => None
+    m :: rest =>
+      if m.f == from && m.t == to && (pr == 0 || m.pr == pr) then Some(m)
+      else matchMatch(from, to, pr, rest)
+  }
+}
+
+-- ---------------------------------------------------------------- perft
+
+func perft(p: Pos, depth: int) -> int {
+  let ms = legalMoves(p)
+  if depth <= 1 then length(ms)
+  else perftLoop(ms, p, depth, 0)
+}
+
+func perftLoop(ms: [Mv], p: Pos, depth: int, acc: int) -> int {
+  match ms {
+    [] => acc
+    m :: rest => {
+      let np = apply(p, m)
+      let sub = if depth <= 2 then length(legalMoves(np)) else perft(np, depth - 1)
+      perftLoop(rest, p, depth, acc + sub)
+    }
+  }
+}
+
+-- ---------------------------------------------------------------- driver
+// ---------------------------------------------------------------------------
+// Browser-facing string API (WASM callExport passes only strings/numbers).
+// ---------------------------------------------------------------------------
+
+// UCI move list for a FEN, one move per entry.
+export func legalMovesString(fen: string) -> [string] {
+  map(moveToString, legalMoves(fromFen(fen)))
+}
+
+// Apply a UCI move to a FEN; returns the new FEN, or "illegal" if rejected.
+export func applyMoveString(fen: string, uci: string) -> string {
+  let p = fromFen(fen)
+  match parseMove(p, uci) {
+    Some(m) => toFen(apply(p, m))
+    None => "illegal"
+  }
+}
+
+// "checkmate" | "stalemate" | "check" | "ok" for a FEN (side to move).
+export func statusString(fen: string) -> string {
+  let p = fromFen(fen)
+  if length(legalMoves(p)) > 0 then
+    if inCheck(p) then "check" else "ok"
+  else if inCheck(p) then "checkmate" else "stalemate"
+}

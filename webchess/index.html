@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AILANG Web Chess</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>AILANG Web Chess</h1>
+    <div id="controls">
+      <button id="newgame">New game</button>
+      <label>Play as
+        <select id="color">
+          <option value="w" selected>White</option>
+          <option value="b">Black</option>
+        </select>
+      </label>
+      <label>Depth
+        <select id="depth">
+          <option value="1" selected>1</option>
+          <option value="2">2</option>
+        </select>
+      </label>
+    </div>
+    <div id="board"></div>
+    <div id="promo" style="display:none">
+      Promote to:
+      <button data-piece="q">Queen</button>
+      <button data-piece="r">Rook</button>
+      <button data-piece="b">Bishop</button>
+      <button data-piece="n">Knight</button>
+    </div>
+    <p id="statusline"><span id="status"></span> <span id="thinking" style="display:none">thinking…</span></p>
+    <p id="movesline">Moves: <span id="movelist"></span></p>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
