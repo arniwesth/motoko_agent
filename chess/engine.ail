@@ -838,13 +838,37 @@ func joinFrom(ws: [string], n: int) -> string {
   }
 }
 
+-- finds the index of the first "moves" token at or after `from`, or -1.
+-- a split FEN occupies the six tokens after "position fen", so a bare
+-- `nthStr(ws, 3)` check cannot see the keyword.
+func findMoves(ws: [string], from: int) -> int {
+  match ws {
+    [] => -1
+    x :: rest => if from == 0 && x == "moves" then 0 else findMoves(rest, from - 1)
+  }
+}
+
+-- joins the next `remaining` FEN fields; stops at "moves" or end.
+func fenJoinFrom(ws: [string], remaining: int) -> string {
+  match ws {
+    [] => ""
+    x :: rest =>
+      if remaining <= 0 || x == "moves" then ""
+      else if remaining == 1 then x
+      else "${x} ${fenJoinFrom(rest, remaining - 1)}"
+  }
+}
+
 func isFenMoves(ws: [string]) -> bool {
-  nthStr(ws, 0) == "position" && nthStr(ws, 1) == "fen" && nthStr(ws, 3) == "moves"
+  nthStr(ws, 0) == "position" && nthStr(ws, 1) == "fen" && findMoves(ws, 8) >= 0
 }
 
 func applyPosition(st: Pos, ws: [string]) -> Pos {
   if isStartposMoves(ws) then applyUciMoves(fromFen(startFen), dropPrefix(ws, 3))
-  else if isFenMoves(ws) then applyUciMoves(fromFen(joinFrom(ws, 2)), dropPrefix(ws, 4))
+  else if isFenMoves(ws) then {
+      let mi = findMoves(ws, 8)
+      applyUciMoves(fromFen(fenJoinFrom(dropPrefix(ws, 2), 6)), dropPrefix(ws, mi + 1))
+    }
   else if nthStr(ws, 0) == "position" && nthStr(ws, 1) == "startpos" then fromFen(startFen)
   else if nthStr(ws, 0) == "position" && nthStr(ws, 1) == "fen" then fromFen(joinFrom(ws, 2))
   else st
@@ -893,7 +917,7 @@ export func quickTest() -> () ! {IO} {
   let p1 = applyPosition(p, ["position", "startpos", "moves", "e2e4", "e7e5", "g1f3"])
   println("uci-moves-fen: ${toFen(p1)}")
   let p2 = applyPosition(p, words("position fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1 moves a1a8"))
-  println("uci-fen-moves-fen: ${toFen(p2)}")
+  println("uci-fen-moves-fen: ${toFen(p2)} expect R5k1/5ppp/8/8/8/8/8/6K1 b - - 1 1")
   let mateOnly = applyPosition(p, words("position fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1"))
   println("uci-fen-only: ${toFen(mateOnly)}")
   let rm = bestMove(mateOnly, 1)

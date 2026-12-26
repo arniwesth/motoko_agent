@@ -121,3 +121,8 @@ black kingside `set(set(b3, 88, 0), 86, 36)`; black queenside `set(set(b3, 81, 0
 - `quickTest` probes now build UCI position lines via `words(...)` (the real stdin path)
   instead of hand-split token lists, and `uci-fen-moves-fen` shows the mating move was
   applied (R5k1 on rank 8).
+- FEN+moves offset fix: `isFenMoves` checked `nthStr(ws, 3) == "moves"`, but a split
+  FEN puts `moves` at index 8, so the branch never fired and the move list was
+  dropped. `findMoves` now scans from index 8, `fenJoinFrom` rejoins exactly the six
+  FEN fields, and `applyPosition` drops `mi + 1` tokens before applying the moves.
+  quickTest now prints the expected FEN alongside the actual one.
