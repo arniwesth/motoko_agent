@@ -400,7 +400,8 @@ func test_ai_smaller_tail_budget_folds_the_newest_skill() -> bool ! {AI, IO, Tra
         limit == 40000
           && estimate_tokens(length(skill.content)) == 15000
           && folded.compacted
-          && folded.messages == 1
+          -- the task as the user sent it, and the summary
+          && folded.messages == 2
           && not folded.holds_skill
           && kept.compacted
           && kept.ends_with_skill_call_and_result

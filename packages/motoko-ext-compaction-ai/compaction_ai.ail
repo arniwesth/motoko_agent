@@ -5,7 +5,7 @@ module sunholo/motoko_ext_compaction_ai/compaction_ai
 
 import std/crypto (sha256Hex)
 import std/json (Json, jo, kv, js, jnum, get, getInt, asString, ja)
-import std/list (length as list_length)
+import std/list (filter, length as list_length)
 import std/option (Option, Some, None)
 import std/result (Result, Ok, Err)
 import std/string (contains, substring, length as string_length)
@@ -397,7 +397,17 @@ func status_section(status: Option[string]) -> string {
 -- 2026-10-12/13 on GLM-5.3-Flash, every run that compacted cached 23-59% of
 -- input (only the system prompt, a flat 30,720 tokens) against 95% for the run
 -- that never compacted and 92-98% for pi. Put nothing per-step in here.
-func summary_msg(ctx: AiCtx, summary: string, status: Option[string]) -> Msg {
+--
+-- `kept` is the folded user message that stands right before the summary, if
+-- any. When it is the task, the task is not written out a second time.
+func task_section(task: string, kept: [Msg]) -> string {
+  match kept {
+    m :: _ => if m.content == task then "The user's own message above, in full." else task,
+    [] => task
+  }
+}
+
+func summary_msg(ctx: AiCtx, summary: string, status: Option[string], kept: [Msg]) -> Msg {
   {
     role: "assistant",
     content: "[RUNTIME COMPACTION SUMMARY]
@@ -405,7 +415,7 @@ This message was inserted by Motoko compaction. It is not a new user request, no
 and not permission to stop. Continue the original task.
 
 ORIGINAL TASK:
-${ctx.task}
+${task_section(ctx.task, kept)}
 
 RUNTIME STATE:
 - model: ${ctx.model}
@@ -426,6 +436,36 @@ ${summary}",
     tool_calls: [],
     tool_call_id: ""
   }
+}
+
+func user_msgs(msgs: [Msg]) -> [Msg] { filter(\m. m.role == "user", msgs) }
+
+func last_msg(msgs: [Msg]) -> [Msg] {
+  match msgs { [] => [], m :: [] => [m], _ :: rest => last_msg(rest) }
+}
+
+-- The folded user message that stays in the request, or none. The summary is an
+-- assistant message, so folding the only user message left a request without
+-- one, and a chat template that needs one refuses it (ollama with Qwen: "no
+-- user query found in messages"). Every retry re-applies the cached fold, so
+-- the run ended there.
+--
+-- The task itself stays whenever it is folded: it moves out of the summary, so
+-- it costs nothing, and the start of the request does not change when a later
+-- user message arrives. Any other user message is folded as before, unless the
+-- request would have none.
+func kept_user_msg(task: string, folded: [Msg], recent: [Msg]) -> [Msg] {
+  let users = user_msgs(folded);
+  match filter(\m. m.content == task, users) {
+    m :: _ => [m],
+    [] => match user_msgs(recent) { [] => last_msg(users), _ => [] }
+  }
+}
+
+-- The request once `folded` has given way to `summary`.
+func compacted_window(ctx: AiCtx, prefix: [Msg], folded: [Msg], summary: string, recent: [Msg]) -> [Msg] {
+  let kept = kept_user_msg(ctx.task, folded, recent);
+  prefix ++ kept ++ [summary_msg(ctx, summary, latest_runtime_status_result(folded), kept)] ++ recent
 }
 
 func canonical_msgs(msgs: [Msg]) -> string {
@@ -506,8 +546,7 @@ func finalize_compaction(ctx: AiCtx, msgs: [Msg], prefix: [Msg], recent_turns: [
   -- so a status result in it is already in the request, and reading it here
   -- would rewrite the summary message each time one arrives (see `summary_msg`).
   let folded = split_at(split_prefix(msgs).rest, boundary_marker).old;
-  let status = latest_runtime_status_result(folded);
-  let compacted = prefix ++ [summary_msg(ctx, summary, status)] ++ recent_turns;
+  let compacted = compacted_window(ctx, prefix, folded, summary, recent_turns);
   let new_pct = usage_percent(ctx, compacted, ctx.context_limit);
   if new_pct > pct then PassThroughObserved("compaction_ai.output_not_relieving", [
     { key: "boundary_marker", value: show(boundary_marker) },
@@ -608,7 +647,7 @@ func fresh_compaction(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig, pct: int
     { key: "tail_tokens", value: show(msgs_tokens(p.rest)) }
   ]), next_state: ctx.world }
   else {
-    let projected_pct = usage_percent(ctx, split_result.prefix ++ split_result.recent, ctx.context_limit);
+    let projected_pct = usage_percent(ctx, split_result.prefix ++ kept_user_msg(ctx.task, split_result.old, split_result.recent) ++ split_result.recent, ctx.context_limit);
     if pct - projected_pct < cfg.min_relief_pct then { decision: PassThroughObserved("compaction_ai.insufficient_relief", [
       { key: "min_relief_pct", value: show(cfg.min_relief_pct) },
       { key: "pct", value: show(pct) },
@@ -656,10 +695,10 @@ export func compact_with_ai(ctx: AiCtx, msgs: [Msg], cfg: CompactionAiConfig) ->
               Ok(summary) => {
                 let boundary = cache.boundary_marker + list_length(cut.old);
                 let prev_folded = split_at(p.rest, cache.boundary_marker).old;
-                let prev_compacted = p.prefix ++ [summary_msg(ctx, cache.summary, latest_runtime_status_result(prev_folded))] ++ tail;
+                let prev_compacted = compacted_window(ctx, p.prefix, prev_folded, cache.summary, tail);
                 let prev_pct = usage_percent(ctx, prev_compacted, ctx.context_limit);
                 let new_folded = split_at(p.rest, boundary).old;
-                let new_compacted = p.prefix ++ [summary_msg(ctx, summary, latest_runtime_status_result(new_folded))] ++ cut.recent;
+                let new_compacted = compacted_window(ctx, p.prefix, new_folded, summary, cut.recent);
                 let new_pct = usage_percent(ctx, new_compacted, ctx.context_limit);
                 -- Compare rolling refreshes against the previously compacted window,
                 -- not full uncompacted history; keep the prior valid summary if the
@@ -936,7 +975,7 @@ func test_summary_capsule_preserves_control_state() -> bool
   tests [((), true)]
   {
     let ctx = { test_ctx(7, 1000, jo([])) | task: "Run until phase 200; report MotokoRuntimeStatus every 10 phases; do not stop early." };
-    let m = summary_msg(ctx, "What would you like to work on?", None);
+    let m = summary_msg(ctx, "What would you like to work on?", None, []);
     contains(m.content, "[RUNTIME COMPACTION SUMMARY]")
       && contains(m.content, "ORIGINAL TASK")
       && contains(m.content, "not a fresh session")
@@ -1031,6 +1070,48 @@ func test_ai_valid_cache_reused_below_threshold() -> bool ! {AI, IO, Trace}
     }
   }
 
+-- One user message and then only tool turns: the shape of an unattended run.
+-- The fold takes the user message with it, and the request must still have it,
+-- on the fold and when the cached summary is re-applied.
+func test_folded_user_message_stays_in_the_request() -> bool ! {AI, IO, Trace}
+  {
+    let task = "Fix the parser and say when it is done.";
+    let turns = filter(\m. m.role != "user", repeated_pairs(8, long_content()));
+    let msgs = user(task) :: turns;
+    let ctx = { test_ctx_stub(10, 1000, jo([])) | task: task };
+    match compact_with_ai(ctx, msgs, test_cfg(true)).decision {
+      Compacted(out1, note1, artifacts) => {
+        let later = { test_ctx_stub(11, 1000, artifacts) | task: task };
+        let reuse_cfg = { test_cfg(true) | keep_recent_tokens: 100000 };
+        match compact_with_ai(later, msgs ++ [assistant("one more")], reuse_cfg).decision {
+          Compacted(out2, note2, _) =>
+            contains(note1, "AI-folded") && contains(note2, "AI-cache-reused")
+              && canonical_msgs(user_msgs(out1)) == canonical_msgs([user(task)])
+              && canonical_msgs(user_msgs(out2)) == canonical_msgs([user(task)])
+              && match out1 { m :: _ => m.role == "user", [] => false }
+              -- and the task is in the request once
+              && not contains(summary_content(out1), task),
+          _ => false
+        }
+      },
+      _ => false
+    }
+  }
+
+func test_kept_user_message() -> bool
+  tests [((), true)]
+  {
+    let same = \a b. canonical_msgs(a) == canonical_msgs(b);
+    let folded = [user("the task"), assistant("a"), user("a nudge"), assistant("b")];
+    -- the task, whatever the tail holds
+    same(kept_user_msg("the task", folded, [assistant("c")]), [user("the task")])
+      && same(kept_user_msg("the task", folded, [user("later")]), [user("the task")])
+      -- not the task: only when the request would have no user message
+      && same(kept_user_msg("other", folded, [assistant("c")]), [user("a nudge")])
+      && same(kept_user_msg("other", folded, [user("later")]), [])
+      && same(kept_user_msg("other", [assistant("b")], []), [])
+  }
+
 func bloat_ai_step(world: ExtWorld, _model: string, _msgs: [Msg]) -> AiStepOutcome ! {AI, IO, Trace} {
   { result: Ok(repeat_str(20, long_content())), next_state: world }
 }
@@ -1089,6 +1170,7 @@ export func run_effectful_tests() -> () ! {AI, IO, Trace} {
     ("test_status_result_in_tail_leaves_summary_unchanged", test_status_result_in_tail_leaves_summary_unchanged()),
     ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored()),
     ("test_ai_valid_cache_reused_below_threshold", test_ai_valid_cache_reused_below_threshold()),
+    ("test_folded_user_message_stays_in_the_request", test_folded_user_message_stays_in_the_request()),
     ("test_ai_rolling_refresh_rejects_bloated_summary", test_ai_rolling_refresh_rejects_bloated_summary())
   ])
 }
