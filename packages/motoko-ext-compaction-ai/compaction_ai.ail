@@ -4,7 +4,7 @@
 module sunholo/motoko_ext_compaction_ai/compaction_ai
 
 import std/crypto (sha256Hex)
-import std/json (Json, jo, kv, js, jnum, get, getInt, asString, ja)
+import std/json (Json, jo, kv, js, jnum, get, getInt, asString, asObject, ja)
 import std/list (filter, length as list_length)
 import std/option (Option, Some, None)
 import std/result (Result, Ok, Err)
@@ -527,8 +527,19 @@ func last_ran_step(artifacts: Json) -> int {
   }
 }
 
-func cache_artifact(digest: string, summary: string, boundary_marker: int, step: int) -> Json {
-  jo([
+-- Every entry in `artifacts` but this extension's own. A value that is not an
+-- object holds no entries to keep.
+func other_artifacts(artifacts: Json) -> [{ key: string, value: Json }] {
+  match asObject(artifacts) {
+    None => [],
+    Some(kvs) => filter(\e. e.key != "compaction_ai", kvs)
+  }
+}
+
+-- `Compacted.artifacts` replaces the whole object that all extensions share, so
+-- this sets one key on what the stage was given and keeps the rest (#353).
+func cache_artifact(artifacts: Json, digest: string, summary: string, boundary_marker: int, step: int) -> Json {
+  jo(other_artifacts(artifacts) ++ [
     kv("compaction_ai", jo([
       kv("segment_digest", js(digest)),
       kv("summary", js(summary)),
@@ -555,7 +566,7 @@ func finalize_compaction(ctx: AiCtx, msgs: [Msg], prefix: [Msg], recent_turns: [
   ])
   else {
     let action = if refreshed then "AI-folded" else "AI-cache-reused";
-    Compacted(compacted, "${action} ${show(old_count)} turns (${show(pct)}% -> ${show(new_pct)}%)", cache_artifact(digest, summary, boundary_marker, ctx.step))
+    Compacted(compacted, "${action} ${show(old_count)} turns (${show(pct)}% -> ${show(new_pct)}%)", cache_artifact(ctx.artifacts, digest, summary, boundary_marker, ctx.step))
   }
 }
 
@@ -947,6 +958,26 @@ func test_ai_malformed_cache_recovers_with_fresh_fold() -> bool ! {AI, IO, Trace
     }
   }
 
+-- #353. Holds for a fresh fold and for a reused cache, and this extension's own
+-- entry is replaced rather than added a second time.
+func test_ai_keeps_other_extensions_artifacts() -> bool ! {AI, IO, Trace}
+  {
+    let seeded = jo([kv("other_ext", js("kept")), kv("compaction_ai", jo([kv("summary", jnum(1.0))]))]);
+    let kept = \a. match get(a, "other_ext") { Some(v) => asString(v) == Some("kept"), None => false };
+    let entries = \a. match asObject(a) { Some(kvs) => list_length(kvs), None => 0 };
+    let msgs = repeated_pairs(8, long_content());
+    let cfg = test_cfg(true);
+    match compact_with_ai(test_ctx_stub(10, 1000, seeded), msgs, cfg).decision {
+      Compacted(_, fresh_note, first) =>
+        contains(fresh_note, "AI-folded") && kept(first) && entries(first) == 2
+          && match compact_with_ai(test_ctx_stub(11, 1000, first), msgs ++ [user("tail")], cfg).decision {
+            Compacted(_, reused_note, second) => contains(reused_note, "AI-cache-reused") && kept(second) && entries(second) == 2,
+            _ => false
+          },
+      _ => false
+    }
+  }
+
 func test_ai_over_threshold_reuses_cache_without_passthrough() -> bool ! {AI, IO, Trace}
   {
     let msgs = repeated_pairs(8, long_content());
@@ -1166,6 +1197,7 @@ export func run_effectful_tests() -> () ! {AI, IO, Trace} {
     ("test_ai_summarizer_failure_degrades_to_passthrough", test_ai_summarizer_failure_degrades_to_passthrough()),
     ("test_ai_no_foldable_prefix_observed", test_ai_no_foldable_prefix_observed()),
     ("test_ai_malformed_cache_recovers_with_fresh_fold", test_ai_malformed_cache_recovers_with_fresh_fold()),
+    ("test_ai_keeps_other_extensions_artifacts", test_ai_keeps_other_extensions_artifacts()),
     ("test_ai_over_threshold_reuses_cache_without_passthrough", test_ai_over_threshold_reuses_cache_without_passthrough()),
     ("test_status_result_in_tail_leaves_summary_unchanged", test_status_result_in_tail_leaves_summary_unchanged()),
     ("test_status_result_in_folded_turns_is_mirrored", test_status_result_in_folded_turns_is_mirrored()),

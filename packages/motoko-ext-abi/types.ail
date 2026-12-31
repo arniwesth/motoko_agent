@@ -1312,7 +1312,7 @@ export type DiagnosticField = { key: string, value: string }
 export type PreStepDecision
   = PassThrough
   | PassThroughObserved(code: string, fields: [DiagnosticField])
-  | Compacted(msgs: [Msg], note: string, artifacts: Json)
+  | Compacted(msgs: [Msg], note: string, artifacts: Json) -- `artifacts` is the WHOLE shared object, not a patch: set your own key on `ctx.artifacts` and keep the rest (#353)
   deriving (Eq)
 
 -- WI-B2b. THE OUTBOUND HALF of the world token, one wrapper per hook result.
